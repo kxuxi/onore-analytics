@@ -240,7 +240,7 @@ function relativeLabel(target: Date, now: Date): string {
 }
 
 /** "MM/DD HH:mm" の時刻部分。 */
-const clockOf = (at: string | undefined) => at?.slice(-5) ?? null;
+const clockOf = (at: string | null) => at?.slice(-5) ?? null;
 
 interface DamageEntry {
   key: string;
@@ -252,24 +252,25 @@ interface DamageEntry {
   orderForecast: Forecast;
   /** 直近の戦闘が守備だったか（列分けに使う）。 */
   lastWasDefense: boolean;
-  /** 直近の戦闘の時刻（"MM/DD HH:mm"）。守備が直近なら守備、そうでなければ出兵。 */
-  lastBattleAt?: string;
 }
 
 /**
- * 予測も無く観測が途切れている（攻めてくる時刻が読めない）。
- * 行の「来る時刻」と食い違わないよう、並び固定時点ではなく現在の状況で分ける。
+ * 来うる時刻の早い順。同時刻（今来うる・動向不明）は状況の順、次に観測の新しい順。
+ * 観測が途切れている武将も隠さず、同じ表の末尾側に並べる。
  */
-const isUnreadable = (e: DamageEntry) =>
-  e.info.status === "unknown" && e.forecast.predictedAt == null;
-
 function compareEntries(a: DamageEntry, b: DamageEntry): number {
+  const aUnknown = a.orderInfo.status === "unknown" && a.orderForecast.predictedAt == null;
+  const bUnknown = b.orderInfo.status === "unknown" && b.orderForecast.predictedAt == null;
+  if (aUnknown !== bUnknown) return Number(aUnknown) - Number(bUnknown);
   const ta = a.orderForecast.expectedAt?.getTime() ?? Infinity;
   const tb = b.orderForecast.expectedAt?.getTime() ?? Infinity;
   if (ta !== tb) return ta - tb;
   const so =
     STATUS_ORDER[a.orderInfo.status] - STATUS_ORDER[b.orderInfo.status];
   if (so !== 0) return so;
+  const oa = a.orderForecast.baseAt?.getTime() ?? -Infinity;
+  const ob = b.orderForecast.baseAt?.getTime() ?? -Infinity;
+  if (oa !== ob) return ob - oa;
   return a.w.name.localeCompare(b.w.name, "ja");
 }
 
@@ -336,7 +337,7 @@ function DamageTable({
           <th scope="col">来る時刻</th>
           <th scope="col">武将</th>
           <th scope="col">タイプ</th>
-          <th scope="col">前回</th>
+          <th scope="col">前回出兵</th>
           <th scope="col">固定</th>
         </tr>
       </thead>
@@ -358,7 +359,7 @@ function DamageTable({
                 </button>
               </td>
               <td className="dmg-type">{displayWarlordType(e.w) || "—"}</td>
-              <td className="dmg-last">{clockOf(e.lastBattleAt) ?? "—"}</td>
+              <td className="dmg-last">{clockOf(e.info.attackAt) ?? "—"}</td>
               <td
                 className={
                   "dmg-fixed" +
@@ -424,7 +425,6 @@ export function DamageTab({ db, allDb, log, onSelectWarlord }: Props) {
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [nameQuery, setNameQuery] = useState("");
   const [showFilter, setShowFilter] = useState(false);
-  const [showUnknown, setShowUnknown] = useState(false);
   const [notifyError, setNotifyError] = useState<string | null>(null);
   const notifiedRef = useRef(new Set<string>());
 
@@ -506,10 +506,6 @@ export function DamageTab({ db, allDb, log, onSelectWarlord }: Props) {
         const lastWasDefense = availability?.lastBattleWasDefense === true;
         return {
           lastWasDefense,
-          lastBattleAt:
-            (lastWasDefense ? availability?.latestDefenseAt : undefined) ??
-            info.attackAt ??
-            undefined,
           key: warlord.name,
           w: warlord,
           info,
@@ -534,12 +530,10 @@ export function DamageTab({ db, allDb, log, onSelectWarlord }: Props) {
       .sort(compareEntries);
   }, [entries, nameQuery, includeFactions, excludeFactions]);
 
-  const readable = rows.filter((r) => !isUnreadable(r));
   const groups = [
-    { key: "attack", label: "前回は出兵", entries: readable.filter((r) => !r.lastWasDefense) },
-    { key: "defense", label: "前回は守備", entries: readable.filter((r) => r.lastWasDefense) },
+    { key: "attack", label: "前回は出兵", entries: rows.filter((r) => !r.lastWasDefense) },
+    { key: "defense", label: "前回は守備", entries: rows.filter((r) => r.lastWasDefense) },
   ];
-  const unreadable = rows.filter(isUnreadable);
 
   // 国の選択肢（行動時刻を持つ武将の勢力名）
   const factionOptions = useMemo(() => {
@@ -695,48 +689,24 @@ export function DamageTab({ db, allDb, log, onSelectWarlord }: Props) {
           hint="「戦闘履歴」タブで戦績を登録すると、各武将の出兵時刻からここに表示します。"
         />
       ) : (
-        <>
-          {readable.length > 0 && (
-            <div className="dmg-columns">
-              {groups.map((g) => (
-                <section key={g.key} className="dmg-column">
-                  <h3 className="dmg-column-title">
-                    {g.label} <span>{g.entries.length}人</span>
-                  </h3>
-                  {g.entries.length > 0 ? (
-                    <DamageTable
-                      entries={g.entries}
-                      now={now}
-                      onSelectWarlord={onSelectWarlord}
-                    />
-                  ) : (
-                    <p className="muted">該当なし</p>
-                  )}
-                </section>
-              ))}
-            </div>
-          )}
-          {unreadable.length > 0 && (
-            <div className="dmg-unknown">
-              <button
-                type="button"
-                className="dmg-unknown-toggle"
-                aria-expanded={showUnknown}
-                onClick={() => setShowUnknown((v) => !v)}
-              >
-                {showUnknown ? "▴" : "▾"} 時刻が読めない（1時間20分以上観測なし）{" "}
-                {unreadable.length}人
-              </button>
-              {showUnknown && (
+        <div className="dmg-columns">
+          {groups.map((g) => (
+            <section key={g.key} className="dmg-column">
+              <h3 className="dmg-column-title">
+                {g.label} <span>{g.entries.length}人</span>
+              </h3>
+              {g.entries.length > 0 ? (
                 <DamageTable
-                  entries={unreadable}
+                  entries={g.entries}
                   now={now}
                   onSelectWarlord={onSelectWarlord}
                 />
+              ) : (
+                <p className="muted">該当なし</p>
               )}
-            </div>
-          )}
-        </>
+            </section>
+          ))}
+        </div>
       )}
     </section>
   );
