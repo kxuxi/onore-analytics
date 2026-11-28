@@ -775,19 +775,6 @@ button.tag.faction-link:focus-visible {
   }
 }
 
-.dmg-unknown {
-  margin-top: 14px;
-}
-.dmg-unknown-toggle {
-  font: inherit;
-  font-size: 13px;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  padding: 4px 0;
-  cursor: pointer;
-}
-
 @media (max-width: 640px) {
   .dmg-table th,
   .dmg-table td {
