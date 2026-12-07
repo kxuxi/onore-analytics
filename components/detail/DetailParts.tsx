@@ -200,6 +200,7 @@ export function DetailSummary({ summary, antiSummary, sides }: DetailSummaryProp
               {[
                 { label: "アンチ", contacts: antiSummary.antiContacts, stats: antiSummary.anti },
                 { label: "被アンチ", contacts: antiSummary.antiedContacts, stats: antiSummary.antied },
+                { label: "相互アンチ", contacts: antiSummary.mutualContacts, stats: antiSummary.mutual },
               ].map(({ label, contacts, stats }) => (
                 <tr key={label}>
                   <th scope="row">{label}</th>
@@ -215,7 +216,7 @@ export function DetailSummary({ summary, antiSummary, sides }: DetailSummaryProp
               ))}
             </tbody>
           </table>
-          <p className="unit-summary-note">相互アンチは両方に含みます。勝率は撤退・引分を除いて算出。</p>
+          <p className="unit-summary-note">アンチ・被アンチは一方的に取った・取られた戦闘、相互アンチは取り合った戦闘です。撤退した戦闘は数えず、勝率は引分を除いて算出。</p>
         </>
       )}
     </section>

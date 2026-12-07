@@ -2545,19 +2545,57 @@ export function unitCountersBranch(
 }
 
 export function unitAntiSummary(outcomes: BattleOutcome[], unitTypes: UnitType[]) {
-  const antiIndex = buildAntiIndex(unitTypes);
+  return antiSummary(outcomes, buildAntiIndex(unitTypes));
+}
+
+/**
+ * 戦闘ごとのアンチの向き。
+ * - anti: 自分の兵種の得意兵種に相手の兵種が含まれた（アンチを取った）
+ * - antied: 相手の兵種の得意兵種に自分の兵種が含まれ、自分は取れていない（一方的に取られた）
+ * - mutual: お互いにアンチを取り合った（相互アンチ）
+ * どれにも当たらなければ null。
+ */
+export type AntiRelation = "anti" | "antied" | "mutual";
+
+export function antiRelation(
+  self: Pick<BattleSide, "unit" | "branch">,
+  opponent: Pick<BattleSide, "unit" | "branch">,
+  antiIndex: Map<string, Set<string>>
+): AntiRelation | null {
+  const mine = unitCountersBranch(self.unit, opponent.branch, antiIndex);
+  const theirs = unitCountersBranch(opponent.unit, self.branch, antiIndex);
+  if (mine && theirs) return "mutual";
+  if (mine) return "anti";
+  if (theirs) return "antied";
+  return null;
+}
+
+/**
+ * 一方的にアンチを取った回数（アンチ）・一方的に取られた回数（被アンチ）・
+ * 取り合った回数（相互アンチ）と、それぞれの戦績をまとめる。3 つは重ならない。
+ * 撤退した戦闘は兵種同士が戦っていないため数えない。
+ */
+export function antiSummary(
+  outcomes: BattleOutcome[],
+  antiIndex: Map<string, Set<string>>
+) {
   const antiOutcomes: BattleOutcome[] = [];
   const antiedOutcomes: BattleOutcome[] = [];
+  const mutualOutcomes: BattleOutcome[] = [];
   for (const outcome of outcomes) {
-    const { self, opponent } = outcome;
-    if (unitCountersBranch(self.unit, opponent.branch, antiIndex)) antiOutcomes.push(outcome);
-    if (unitCountersBranch(opponent.unit, self.branch, antiIndex)) antiedOutcomes.push(outcome);
+    if (outcome.card.winner === "retreat") continue;
+    const relation = antiRelation(outcome.self, outcome.opponent, antiIndex);
+    if (relation === "anti") antiOutcomes.push(outcome);
+    if (relation === "antied") antiedOutcomes.push(outcome);
+    if (relation === "mutual") mutualOutcomes.push(outcome);
   }
   return {
     antiContacts: antiOutcomes.length,
     antiedContacts: antiedOutcomes.length,
+    mutualContacts: mutualOutcomes.length,
     anti: summarize(antiOutcomes),
     antied: summarize(antiedOutcomes),
+    mutual: summarize(mutualOutcomes),
   };
 }
 
@@ -2567,12 +2605,20 @@ export interface AntiContactStat {
   faction?: string;
   /** 武将の（最新の）兵種。フィルタ・表示用。 */
   branch?: string;
-  /** アンチ戦闘数：自分の兵種の得意兵種に相手の兵種が含まれた戦闘数。 */
+  /** アンチ戦闘数：自分だけがアンチを取った（一方的に取った）戦闘数。 */
   antiContacts: number;
+  /** 被アンチ戦闘数：相手だけがアンチを取った（一方的に取られた）戦闘数。 */
+  antiedContacts: number;
+  /** 相互アンチ戦闘数：お互いにアンチを取り合った戦闘数。 */
+  mutualContacts: number;
   /** 戦闘数：集計対象になった戦闘総数（出兵・守備の延べ）。 */
   contacts: number;
   /** アンチ戦闘率 = antiContacts / contacts（contacts が 0 なら 0）。 */
   antiRate: number;
+  /** 被アンチ戦闘率 = antiedContacts / contacts（contacts が 0 なら 0）。 */
+  antiedRate: number;
+  /** 相互アンチ戦闘率 = mutualContacts / contacts（contacts が 0 なら 0）。 */
+  mutualRate: number;
 }
 
 /**
@@ -2586,6 +2632,7 @@ export interface AntiContactStat {
  * - 家督名が同じ武将は最新の名前へ統合する（db を渡した場合）。
  * - 自分の兵種が兵種一覧に無い / 相手の兵種が不明な戦闘は「非アンチの戦闘」として数える
  *   （率の分母には含める）。
+ * - 撤退した戦闘は兵種同士が戦っていないため、分母を含めて数えない。
  */
 export function antiContactRanking(
   log: BattleRecord[],
@@ -2602,6 +2649,8 @@ export function antiContactRanking(
     faction?: string;
     branch?: string;
     antiContacts: number;
+    antiedContacts: number;
+    mutualContacts: number;
     contacts: number;
   }
   const acc = new Map<string, Acc>();
@@ -2609,6 +2658,7 @@ export function antiContactRanking(
   for (const { record, card } of dedupedCards(log)) {
     if (!withinYearRange(card, range)) continue;
     if (isWallBattle(card)) continue;
+    if (card.winner === "retreat") continue;
     for (const side of sides) {
       const self = side === "left" ? card.left : card.right;
       const opponent = side === "left" ? card.right : card.left;
@@ -2618,16 +2668,18 @@ export function antiContactRanking(
       const name = resolveLogName(nameMap, record.term, self.family, rawName);
       let a = acc.get(name);
       if (!a) {
-        a = { name, antiContacts: 0, contacts: 0 };
+        a = { name, antiContacts: 0, antiedContacts: 0, mutualContacts: 0, contacts: 0 };
         acc.set(name, a);
       }
       a.contacts++;
       if (self.faction) a.faction = self.faction;
       if (self.branch) a.branch = self.branch;
-      // 自分の兵種の得意兵種に相手の兵種が含まれればアンチ戦闘。
-      if (unitCountersBranch(self.unit, opponent.branch, antiIndex)) {
-        a.antiContacts++;
-      }
+      // アンチ数は一方的に取った戦闘、被アンチ数は一方的に取られた戦闘、
+      // 相互アンチ数は取り合った戦闘だけを数える（3 つは重ならない）。
+      const relation = antiRelation(self, opponent, antiIndex);
+      if (relation === "anti") a.antiContacts++;
+      if (relation === "antied") a.antiedContacts++;
+      if (relation === "mutual") a.mutualContacts++;
     }
   }
   const out: AntiContactStat[] = [];
@@ -2637,8 +2689,12 @@ export function antiContactRanking(
       faction: a.faction,
       branch: a.branch,
       antiContacts: a.antiContacts,
+      antiedContacts: a.antiedContacts,
+      mutualContacts: a.mutualContacts,
       contacts: a.contacts,
       antiRate: a.contacts > 0 ? a.antiContacts / a.contacts : 0,
+      antiedRate: a.contacts > 0 ? a.antiedContacts / a.contacts : 0,
+      mutualRate: a.contacts > 0 ? a.mutualContacts / a.contacts : 0,
     });
   }
   return out;
