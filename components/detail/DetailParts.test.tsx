@@ -168,8 +168,8 @@ describe("DetailSummary", () => {
     expect(html).toContain('<th scope="row">アンチ</th>');
     expect(html).toContain('<th scope="row">被アンチ</th>');
     expect(html).toContain('<th scope="row">相互アンチ</th>');
-    expect(html).toContain("1,234");
-    expect(html).toContain('<td>0</td>');
+    expect(html).toContain("<td>1,234戦</td>");
+    expect(html).toContain("<td>0戦</td>");
     expect(html).toContain('class="unit-summary-table-rate">66.7%');
     expect(html).toContain('class="unit-summary-table-rate">—');
     expect(html).toContain('class="stat-win-text">2勝');

@@ -143,6 +143,7 @@ describe("武将タイプの累積フィルター", () => {
       useMemo: (factory: () => unknown) => factory(),
       useCallback: (callback: unknown) => callback,
       useEffect: () => undefined,
+      useRef: <T,>(initial: T) => ({ current: initial }),
     }));
 
     try {

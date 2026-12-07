@@ -1,5 +1,6 @@
 "use client";
 
+import { resetMetricsView } from "@/lib/metricsViewMemory";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
@@ -458,7 +459,8 @@ export default function HomePage() {
       const heading = document.querySelector<HTMLElement>(
         `#${MAIN_PANEL_ID} [data-page-heading]`
       );
-      (heading ?? document.getElementById(MAIN_PANEL_ID))?.focus();
+      // スクロール位置は各タブ側で復元するため、フォーカスでは動かさない。
+      (heading ?? document.getElementById(MAIN_PANEL_ID))?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frameId);
   }, [detailStack.length]);
@@ -481,6 +483,12 @@ export default function HomePage() {
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0 });
   }, [tab, detail]);
+
+  // 別のタブへ移ったら、武将ランキングで開いていた画面の控えを忘れる
+  // （詳細から戻ったときだけ復元し、タブを開き直したらサマリーから表示する）。
+  useEffect(() => {
+    resetMetricsView();
+  }, [tab]);
 
   // 一定量スクロールしたら「先頭へ戻る」FABを表示する。
   useEffect(() => {
