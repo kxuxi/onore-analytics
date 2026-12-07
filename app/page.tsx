@@ -1,7 +1,6 @@
 "use client";
 
-import { resetMetricsView } from "@/lib/metricsViewMemory";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { registerState, importWarlordStats, saveFactionColorsToDb } from "@/lib/api";
@@ -479,20 +478,37 @@ export default function HomePage() {
     }
   }, [detail, tab]);
 
+  // 一覧（タブの画面）でのスクロール位置。詳細を開いている間は更新しない。
+  const listScrollRef = useRef(0);
+  const detailOpenRef = useRef(detail != null);
+  // 詳細を閉じた時点の位置を確定させる（表示の切替で起きるスクロールに上書きされないように）。
+  const restoreScrollRef = useRef(0);
+  if (detailOpenRef.current && detail == null) {
+    restoreScrollRef.current = listScrollRef.current;
+  }
+  detailOpenRef.current = detail != null;
+
   // タブ切替・詳細遷移時は本文の先頭へスクロールする。
+  // ただし詳細から一覧へ戻ったときは、詳細を開く前の位置へ戻す。
+  const previousNavRef = useRef({ tab, detail });
   useEffect(() => {
+    const previous = previousNavRef.current;
+    previousNavRef.current = { tab, detail };
+    if (previous.tab !== tab) listScrollRef.current = 0;
+    if (previous.tab === tab && previous.detail && !detail) {
+      const y = restoreScrollRef.current;
+      const frameId = window.requestAnimationFrame(() => window.scrollTo(0, y));
+      return () => window.cancelAnimationFrame(frameId);
+    }
     window.scrollTo({ top: 0, left: 0 });
   }, [tab, detail]);
 
-  // 別のタブへ移ったら、武将ランキングで開いていた画面の控えを忘れる
-  // （詳細から戻ったときだけ復元し、タブを開き直したらサマリーから表示する）。
-  useEffect(() => {
-    resetMetricsView();
-  }, [tab]);
-
   // 一定量スクロールしたら「先頭へ戻る」FABを表示する。
   useEffect(() => {
-    const onScroll = () => setShowTop(window.scrollY > 400);
+    const onScroll = () => {
+      setShowTop(window.scrollY > 400);
+      if (!detailOpenRef.current) listScrollRef.current = window.scrollY;
+    };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -1002,6 +1018,16 @@ export default function HomePage() {
     pushToast,
   ]);
 
+  // 一覧を表示したことのあるタブなら、詳細を開いている間も一覧を残す
+  // （URL から直接詳細を開いたときは、戻るまで一覧を作らない）。
+  const listShownForRef = useRef<TabKey | null>(null);
+  if (!detail) listShownForRef.current = tab;
+  const keepList = detail != null && listShownForRef.current === tab;
+
+  // タブごとに作り直す。兵種・武器・品物ランキングのように同じ部品を使うタブ同士で
+  // 切り替えても、前のタブの「詳細を見る」などの状態を引き継がないようにする。
+  const tabContent = <Fragment key={tab}>{content}</Fragment>;
+
   let detailView: React.ReactNode = null;
   if (detail) {
     if (detail.kind === "warlord") {
@@ -1219,7 +1245,7 @@ export default function HomePage() {
             !authReady ? (
               <PageLoading />
             ) : isAdmin ? (
-              content
+              tabContent
             ) : (
               <div className="panel">
                 <h2>管理者ログインが必要です</h2>
@@ -1249,53 +1275,62 @@ export default function HomePage() {
               </div>
             </div>
           ) : (
-            detailView ?? (
-              <>
-                {hasSubtabs && (
-                  <div
-                    role="tablist"
-                    aria-label={`${activeGroupDef.label}の表示切替`}
-                    aria-orientation="horizontal"
-                    className="subtabs"
-                    onKeyDown={onSubTabKeyDown}
-                  >
-                    {groupTabs.map((leaf, i) => (
-                      <button
-                        key={leaf}
-                        type="button"
-                        role="tab"
-                        id={`subtab-${leaf}`}
-                        aria-selected={tab === leaf}
-                        aria-controls={SUBTAB_PANEL_ID}
-                        ref={(el) => {
-                          subTabRefs.current[i] = el;
-                        }}
-                        tabIndex={tab === leaf ? 0 : -1}
-                        className={"subtab" + (tab === leaf ? " active" : "")}
-                        onClick={() => selectTab(leaf)}
-                      >
-                        <span className="subtab-icon" aria-hidden="true">
-                          {TAB_ICONS[leaf]}
-                        </span>
-                        <span className="subtab-label">{TAB_LABELS[leaf]}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {hasSubtabs ? (
-                  <div
-                    id={SUBTAB_PANEL_ID}
-                    role="tabpanel"
-                    aria-labelledby={`subtab-${tab}`}
-                    tabIndex={-1}
-                  >
-                    {content}
-                  </div>
-                ) : (
-                  content
-                )}
-              </>
-            )
+            <>
+              {detailView}
+              {(!detailView || keepList) && (
+                <div
+                  // 詳細を開いている間も一覧は破棄せずに隠しておき、戻ったときに
+                  // 絞り込み・開いていた画面をそのまま表示する。
+                  className="list-view"
+                hidden={!!detailView}
+                  style={detailView ? undefined : { display: "contents" }}
+                >
+                  {hasSubtabs && (
+                    <div
+                      role="tablist"
+                      aria-label={`${activeGroupDef.label}の表示切替`}
+                      aria-orientation="horizontal"
+                      className="subtabs"
+                      onKeyDown={onSubTabKeyDown}
+                    >
+                      {groupTabs.map((leaf, i) => (
+                        <button
+                          key={leaf}
+                          type="button"
+                          role="tab"
+                          id={`subtab-${leaf}`}
+                          aria-selected={tab === leaf}
+                          aria-controls={SUBTAB_PANEL_ID}
+                          ref={(el) => {
+                            subTabRefs.current[i] = el;
+                          }}
+                          tabIndex={tab === leaf ? 0 : -1}
+                          className={"subtab" + (tab === leaf ? " active" : "")}
+                          onClick={() => selectTab(leaf)}
+                        >
+                          <span className="subtab-icon" aria-hidden="true">
+                            {TAB_ICONS[leaf]}
+                          </span>
+                          <span className="subtab-label">{TAB_LABELS[leaf]}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {hasSubtabs ? (
+                    <div
+                      id={SUBTAB_PANEL_ID}
+                      role="tabpanel"
+                      aria-labelledby={`subtab-${tab}`}
+                      tabIndex={-1}
+                    >
+                      {tabContent}
+                    </div>
+                  ) : (
+                    tabContent
+                  )}
+                </div>
+              )}
+            </>
           )}
           </div>
         </main>
