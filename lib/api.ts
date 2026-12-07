@@ -353,3 +353,83 @@ export async function deleteWikiPage(id: number): Promise<void> {
   });
   await throwIfResponseFailed(response, "Wikiページの削除に失敗しました");
 }
+
+/** 取り消せる直前の取り込み。 */
+export interface ImportBatchSummary {
+  id: number;
+  term: number;
+  username: string;
+  recordCount: number;
+  warlordCount: number;
+  createdAt: string;
+}
+
+/** 取り消せる直前の取り込みを取得する（管理者のみ）。無ければ null。 */
+export async function fetchLatestImport(): Promise<ImportBatchSummary | null> {
+  const res = await fetch("/api/import-batches/latest", { cache: "no-store" });
+  if (!res.ok) return null;
+  const data = await readJsonResponse<{ batch?: ImportBatchSummary | null }>(
+    res
+  );
+  return data?.batch ?? null;
+}
+
+/** 直前の取り込みを取り消す（管理者のみ）。 */
+export async function undoImport(
+  id: number
+): Promise<{ deletedRecords: number; restoredWarlords: number }> {
+  const res = await fetch(`/api/import-batches/latest?id=${id}`, {
+    method: "DELETE",
+  });
+  const data = await readJsonResponse<{
+    error?: unknown;
+    deletedRecords?: number;
+    restoredWarlords?: number;
+  }>(res);
+  if (!res.ok) {
+    throw new Error(responseErrorMessage(data, "取り消しに失敗しました"));
+  }
+  return {
+    deletedRecords: data?.deletedRecords ?? 0,
+    restoredWarlords: data?.restoredWarlords ?? 0,
+  };
+}
+
+/** 記録済みのエラー1件。 */
+export interface ErrorLogEntry {
+  id: number;
+  source: string;
+  scope: string;
+  message: string;
+  stack: string;
+  url: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+/** 記録済みのエラー一覧（管理者のみ）。 */
+export async function fetchErrorLogs(): Promise<{
+  last24h: number;
+  errors: ErrorLogEntry[];
+}> {
+  const res = await fetch("/api/error-reports", { cache: "no-store" });
+  await throwIfResponseFailed(res, "エラー記録の取得に失敗しました");
+  return res.json();
+}
+
+/** エラー記録を全件消す（管理者のみ）。 */
+export async function clearErrorLogs(): Promise<void> {
+  const res = await fetch("/api/error-reports", { method: "DELETE" });
+  await throwIfResponseFailed(res, "エラー記録の消去に失敗しました");
+}
+
+/** 死活監視エンドポイントの結果。 */
+export async function fetchHealth(): Promise<{ ok: boolean; responseMs?: number }> {
+  try {
+    const res = await fetch("/api/health", { cache: "no-store" });
+    const data = await readJsonResponse<{ responseMs?: number }>(res);
+    return { ok: res.ok, responseMs: data?.responseMs };
+  } catch {
+    return { ok: false };
+  }
+}

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { makeErrorResponse } from "@/lib/apiError";
-import { requireAdmin } from "@/lib/authGuard";
+import { getSessionUser, requireAdmin } from "@/lib/authGuard";
+import { saveImportBatch } from "@/lib/importBatch";
 import { mergeWarlords, warlordKey } from "@/lib/storage";
 import { battleKey } from "@/lib/parser";
 import {
@@ -189,8 +190,9 @@ export async function POST(req: Request) {
     // 戦闘履歴の追加（戦闘の同一性キーをユニークキーにして重複排除）
     let logAdded = 0;
     let skipped = 0;
+    // この取り込みで追加した履歴の目印。取り消しはこの値で対象を特定する。
+    const now = Date.now();
     if (records.length > 0) {
-      const now = Date.now();
       // 入力内の重複もまとめる（ターン数・URL の有無だけが違う同一戦闘も集約）
       const byKey = new Map<string, { raw: string; time?: string; term: number }>();
       for (const r of records) {
@@ -211,6 +213,26 @@ export async function POST(req: Request) {
       });
       logAdded = result.count;
       skipped = data.length - logAdded;
+    }
+
+    // 直前の取り込みを取り消せるよう、取り込み前の武将を控える。
+    // 控えの保存に失敗しても、登録そのものは成功として返す。
+    if (changedKeys.size > 0 || logAdded > 0) {
+      try {
+        await saveImportBatch({
+          savedAt: now,
+          term: warlords[0]?.term ?? records[0]?.term ?? 0,
+          username: getSessionUser()?.username ?? "",
+          recordCount: logAdded,
+          snapshots: Array.from(changedKeys).map((key) => ({
+            name: map[key].name,
+            term: map[key].term ?? 145,
+            before: existing[key] ?? null,
+          })),
+        });
+      } catch (err) {
+        console.error("[api/state] 取り込みの控えを保存できませんでした:", err);
+      }
     }
 
     // term 未指定時は従来どおり全期間を返す。登録画面は登録先の期を指定し、

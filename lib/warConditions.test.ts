@@ -22,7 +22,7 @@ const warlord = (name: string, extra: Partial<Warlord> = {}): Warlord => ({
 const find = (key: string) => WAR_CONDITIONS.find((c) => c.key === key)!;
 
 describe("WAR_CONDITIONS", () => {
-  it("ゲーム画面と同じ表記・並びになる（戦闘力は対象外）", () => {
+  it("ゲーム画面と同じ表記・並びになる", () => {
     expect(WAR_CONDITIONS.map(conditionLabel)).toEqual([
       "知力、敵以上 ×0.9",
       "武力、敵以上 ×0.9",
@@ -31,6 +31,7 @@ describe("WAR_CONDITIONS", () => {
       "武力＋統率、敵以上 ×0.9",
       "統率＋知力、敵以上 ×0.9",
       "知力＋武力、敵以上 ×0.9",
+      "戦闘力、敵以下 ×0.9",
       "計略ポイント、敵以下 ×0.8",
     ]);
   });
@@ -60,6 +61,18 @@ describe("evaluateCondition", () => {
       warlord("敵", { power: 100, leadership: 49 }),
     ]);
     expect(row).toMatchObject({ theirs: 149, diff: 1, met: true });
+  });
+
+  it("戦闘力は武力＋知力＋統率の合計で、自分が敵以下なら該当", () => {
+    // 自分: 80 + 90 + 70 = 240
+    const rows = evaluateCondition(find("combat:lte"), me, [
+      warlord("格上", { power: 100, intelligence: 100, leadership: 41 }),
+      warlord("格下", { power: 100, intelligence: 100, leadership: 39 }),
+    ]);
+    expect(rows.map((r) => [r.theirs, r.met])).toEqual([
+      [241, true],
+      [239, false],
+    ]);
   });
 
   it("計略ポイントは自分が敵以下で該当", () => {

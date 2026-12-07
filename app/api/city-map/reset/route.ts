@@ -48,6 +48,6 @@ export async function POST(request: Request) {
     if (!reset) return resetJson({ error: "認証が必要です" }, 401);
     return resetJson({ ok: true });
   } catch (error) {
-    return withNoStore(errorResponse("POST", error));
+    return withNoStore(await errorResponse("POST", error));
   }
 }

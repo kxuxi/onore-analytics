@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { reportClientError } from "@/lib/reportClientError";
 
 /**
  * App Router のグローバルエラーバウンダリ。
@@ -17,6 +18,7 @@ export default function Error({
   useEffect(() => {
     // 開発時の調査用にコンソールへ出力（本番でも害は無い）。
     console.error(error);
+    reportClientError(error, "error-boundary");
   }, [error]);
 
   return (

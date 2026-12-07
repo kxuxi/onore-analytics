@@ -67,7 +67,7 @@ export async function GET(request: Request) {
     `);
     return scoutsJson({ reports: restoreReports(rows) });
   } catch (error) {
-    return withNoStore(errorResponse("GET", error));
+    return withNoStore(await errorResponse("GET", error));
   }
 }
 
@@ -139,6 +139,6 @@ export async function POST(request: Request) {
     });
     return result === null ? unauthorized() : scoutsJson(result);
   } catch (error) {
-    return withNoStore(errorResponse("POST", error));
+    return withNoStore(await errorResponse("POST", error));
   }
 }

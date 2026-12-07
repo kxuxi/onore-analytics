@@ -26,6 +26,8 @@ import {
   parseGameMonthOrder,
 } from "@/lib/historyFilters";
 
+import { UndoImportButton } from "@/components/UndoImportButton";
+
 interface Props {
   canRegister: boolean;
   canDelete?: boolean;
@@ -44,6 +46,8 @@ interface Props {
   onDelete: (id: number) => Promise<void>;
   /** 現在のページに表示している戦闘履歴をまとめて削除する。 */
   onBulkDelete: (ids: number[]) => Promise<void>;
+  /** 直前の取り込みを取り消した後に、画面のデータを取り直す。 */
+  onImportUndone?: () => void | Promise<void>;
 }
 
 const PLACEHOLDER = `戦闘履歴をここに貼り付けてください。（スマホからのコピー＆ペーストにも対応しています）`;
@@ -59,6 +63,7 @@ export function HistoryTab({
   onSelectEquip,
   onDelete,
   onBulkDelete,
+  onImportUndone,
 }: Props) {
   const [text, setText] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -404,6 +409,9 @@ export function HistoryTab({
           <button type="button" className="btn" onClick={handleClear}>
             クリア
           </button>
+          {canDelete && onImportUndone && (
+            <UndoImportButton reloadKey={result} onUndone={onImportUndone} />
+          )}
         </div>
 
         {result?.kind === "success" && (

@@ -58,7 +58,7 @@ export async function GET(request: Request) {
       : parseMerchantSettings(user.cityMapMerchantSettings);
     return settingsJson({ settings });
   } catch (error) {
-    return withNoStore(errorResponse("GET", error));
+    return withNoStore(await errorResponse("GET", error));
   }
 }
 
@@ -92,6 +92,6 @@ export async function PUT(request: Request) {
     if (updated.count === 0) return unauthorized();
     return settingsJson({ settings });
   } catch (error) {
-    return withNoStore(errorResponse("PUT", error));
+    return withNoStore(await errorResponse("PUT", error));
   }
 }

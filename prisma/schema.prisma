@@ -106,3 +106,31 @@ model WikiPage {
 
   @@index([updatedAt])
 }
+
+// 戦闘履歴の取り込み1回分。直前の取り込みを取り消すために、取り込み前の武将を控える。
+model ImportBatch {
+  id             Int       @id @default(autoincrement())
+  savedAt        BigInt    @unique // この取り込みで追加した BattleRecord.savedAt
+  term           Int
+  username       String    @default("")
+  recordCount    Int       @default(0) // 追加した戦闘履歴の件数
+  warlordsBefore Json // 取り込み前の武将 [{ name, term, before: 行 | null }]
+  createdAt      DateTime  @default(now())
+  undoneAt       DateTime?
+
+  @@index([createdAt])
+}
+
+// サーバー・ブラウザで起きたエラーの記録（管理者が環境設定で確認する）。
+model ErrorLog {
+  id        Int      @id @default(autoincrement())
+  source    String // "server" | "client"
+  scope     String   @default("") // API ルート名や発生箇所
+  message   String
+  stack     String   @default("")
+  url       String   @default("")
+  userAgent String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

@@ -41,7 +41,7 @@ export async function GET(_request: Request, context: RouteContext) {
     }
     return wikiJson(page);
   } catch (error) {
-    return withWikiNoStore(errorResponse("GET", error));
+    return withWikiNoStore(await errorResponse("GET", error));
   }
 }
 
@@ -106,7 +106,7 @@ export async function PUT(request: Request, context: RouteContext) {
     }
     return wikiJson(page);
   } catch (error) {
-    return withWikiNoStore(errorResponse("PUT", error));
+    return withWikiNoStore(await errorResponse("PUT", error));
   }
 }
 
@@ -129,6 +129,6 @@ export async function DELETE(_request: Request, context: RouteContext) {
     }
     return wikiJson({ ok: true, id });
   } catch (error) {
-    return withWikiNoStore(errorResponse("DELETE", error));
+    return withWikiNoStore(await errorResponse("DELETE", error));
   }
 }
