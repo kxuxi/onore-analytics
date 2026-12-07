@@ -18,8 +18,10 @@ import {
   winHeatmap,
   factionTimeline,
   yearlyWinRates,
+  antiSummary,
   type YearRankTag,
 } from "@/lib/stats";
+import { useAntiIndex } from "@/lib/useAntiIndex";
 import { PieChart, chartColor } from "@/components/PieChart";
 import { DownloadIcon, StarIcon } from "@/components/icons";
 import { useYearRangeFilter, YearRangeFilterBar } from "@/components/detail/YearRangeFilter";
@@ -85,6 +87,12 @@ export function WarlordDetail({
   const summary = useMemo(() => summarize(outcomes), [outcomes]);
   // 出兵（左側）と守備（右側）で分けた勝率（壁戦は戦績に含まれない）。
   const sides = useMemo(() => summarizeBySide(outcomes), [outcomes]);
+  // アンチを取った・取られた戦闘の回数と戦績（兵種マスター取得後に表示）。
+  const antiIndex = useAntiIndex();
+  const anti = useMemo(
+    () => (antiIndex.size > 0 ? antiSummary(outcomes, antiIndex) : undefined),
+    [outcomes, antiIndex]
+  );
   // 使用兵種の割合は戦闘ログと同じ年フィルターを共有する。
   const yearFilter = useYearRangeFilter(outcomes);
   const usage = useMemo(() => selfUnitStats(yearFilter.filtered), [yearFilter.filtered]);
@@ -341,7 +349,7 @@ export function WarlordDetail({
       onBack={onBack}
       profile={<AbilityStats warlord={dbInfo} />}
       summary={
-        outcomes.length > 0 ? <DetailSummary summary={summary} sides={sides} /> : undefined
+        outcomes.length > 0 ? <DetailSummary summary={summary} sides={sides} antiSummary={anti} /> : undefined
       }
       emptyState={emptyState}
       sections={sections}

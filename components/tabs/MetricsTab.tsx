@@ -38,6 +38,8 @@ interface Props {
 type SortKey =
   | "ppn"
   | "antiContacts"
+  | "antiedContacts"
+  | "mutualContacts"
   | "pontaPoint"
   | "winRate"
   | "breakthrough"
@@ -68,7 +70,17 @@ const SORT_OPTIONS: { key: SortKey; label: string; desc: string }[] = [
   {
     key: "antiContacts",
     label: "アンチ数",
-    desc: "兵種の得意兵種に相手の兵種が含まれた戦闘数。出兵・守備の両方を対象にします。",
+    desc: "自分だけがアンチを取った（一方的にアンチを取った）戦闘数。お互いに取り合った戦闘は相互アンチ数に数えます。出兵・守備の両方を対象にし、撤退した戦闘は除きます。",
+  },
+  {
+    key: "antiedContacts",
+    label: "被アンチ数",
+    desc: "相手だけがアンチを取った（一方的にアンチを取られた）戦闘数。お互いに取り合った戦闘は相互アンチ数に数えます。出兵・守備の両方を対象にし、撤退した戦闘は除きます。",
+  },
+  {
+    key: "mutualContacts",
+    label: "相互アンチ数",
+    desc: "自分と相手がお互いにアンチを取り合った戦闘数。出兵・守備の両方を対象にし、撤退した戦闘は除きます。",
   },
   {
     key: "pontaPoint",
@@ -139,8 +151,12 @@ interface MetricRow {
   warlordType?: string;
   /** PPN = PontaPoint + 抜き率。 */
   ppn: number;
-  /** 兵種の得意兵種で相手兵種に有利を取った戦闘数。 */
+  /** 自分だけがアンチを取った（一方的に取った）戦闘数。 */
   antiContacts: number;
+  /** 相手だけがアンチを取った（一方的に取られた）戦闘数。 */
+  antiedContacts: number;
+  /** お互いにアンチを取り合った戦闘数。 */
+  mutualContacts: number;
   /** アンチ回数ランキングの最低戦闘数フィルター用母数。 */
   antiBattleCount: number;
   /** PontaPoint = (出兵勝 + 1.4×守備勝) ÷ 戦闘数（撤退戦を除く）。 */
@@ -195,6 +211,8 @@ function createMetricRow(
     branch,
     ppn: 0,
     antiContacts: 0,
+    antiedContacts: 0,
+    mutualContacts: 0,
     antiBattleCount: 0,
     pontaPoint: 0,
     attackWins: 0,
@@ -234,6 +252,15 @@ function formatSweepCounts(sweepCounts: number[]): string {
   return parts.length > 0 ? parts.join(" ／ ") : "抜きなし";
 }
 
+/** 兵種マスター（得意兵種）がないと集計できない指標か。 */
+function usesUnitTypes(metric: SortKey): boolean {
+  return (
+    metric === "antiContacts" ||
+    metric === "antiedContacts" ||
+    metric === "mutualContacts"
+  );
+}
+
 /** 指標 metric における行 r のバー用の数値。 */
 function metricValue(r: MetricRow, metric: SortKey): number {
   return r[metric];
@@ -246,6 +273,10 @@ function metricLabel(r: MetricRow, metric: SortKey): string {
       return r.battles > 0 || r.sorties > 0 ? r.ppn.toFixed(3) : "—";
     case "antiContacts":
       return r.antiContacts.toLocaleString("ja-JP");
+    case "antiedContacts":
+      return r.antiedContacts.toLocaleString("ja-JP");
+    case "mutualContacts":
+      return r.mutualContacts.toLocaleString("ja-JP");
     case "pontaPoint":
       return r.battles > 0 ? formatPontaPoint(r.pontaPoint) : "—";
     case "winRate":
@@ -271,6 +302,8 @@ function metricLabel(r: MetricRow, metric: SortKey): string {
 function metricContactCount(r: MetricRow, metric: SortKey): number {
   switch (metric) {
     case "antiContacts":
+    case "antiedContacts":
+    case "mutualContacts":
       return r.antiBattleCount;
     case "attackWinRate":
       return r.attackRounds;
@@ -348,7 +381,17 @@ function MetricRowItem({
             </span>
           ) : metric === "antiContacts" ? (
             <span className="rank-side-active">
-              アンチを取った戦闘 {r.antiContacts.toLocaleString("ja-JP")}回 ／
+              一方的に取った戦闘 {r.antiContacts.toLocaleString("ja-JP")}回 ／
+              対象 {r.antiBattleCount.toLocaleString("ja-JP")}戦
+            </span>
+          ) : metric === "antiedContacts" ? (
+            <span className="rank-side-active">
+              一方的に取られた戦闘 {r.antiedContacts.toLocaleString("ja-JP")}回 ／
+              対象 {r.antiBattleCount.toLocaleString("ja-JP")}戦
+            </span>
+          ) : metric === "mutualContacts" ? (
+            <span className="rank-side-active">
+              取り合った戦闘 {r.mutualContacts.toLocaleString("ja-JP")}回 ／
               対象 {r.antiBattleCount.toLocaleString("ja-JP")}戦
             </span>
           ) : metric === "breakthroughRate" ? (
@@ -500,6 +543,8 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
           byName.get(anti.name) ??
           createMetricRow(anti.name, anti.faction, anti.branch);
         row.antiContacts = anti.antiContacts;
+        row.antiedContacts = anti.antiedContacts;
+        row.mutualContacts = anti.mutualContacts;
         row.antiBattleCount = anti.contacts;
         row.faction = row.faction ?? anti.faction;
         row.branch = row.branch ?? anti.branch;
@@ -721,8 +766,8 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
         activeFilters={activeFilters}
         resultText={
           activeMetric
-            ? activeMetric === "antiContacts" && unitTypesLoading
-              ? "アンチ数を集計中"
+            ? activeMetric !== null && usesUnitTypes(activeMetric) && unitTypesLoading
+              ? `${activeLabel}を集計中`
               : `該当 ${detailRows.length.toLocaleString("ja-JP")}名`
             : `${SORT_OPTIONS.length.toLocaleString("ja-JP")}指標`
         }
@@ -788,7 +833,7 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
                   <h3>
                     {opt.label}
                     <span className="metric-section-count">
-                      {opt.key === "antiContacts" && unitTypesLoading
+                      {usesUnitTypes(opt.key) && unitTypesLoading
                         ? "集計中"
                         : `対象${totalCount.toLocaleString("ja-JP")}名`}
                     </span>
@@ -805,11 +850,11 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
                   <summary>算出方法</summary>
                   <p>{opt.desc}</p>
                 </details>
-                {opt.key === "antiContacts" && unitTypesLoading ? (
+                {usesUnitTypes(opt.key) && unitTypesLoading ? (
                   <p className="metric-section-empty muted" role="status">
                     兵種マスターを読み込み中…
                   </p>
-                ) : opt.key === "antiContacts" && unitTypesError ? (
+                ) : usesUnitTypes(opt.key) && unitTypesError ? (
                   <p className="metric-section-empty" role="alert">
                     兵種マスターを取得できませんでした。{" "}
                     <button
@@ -860,12 +905,12 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
           <h3 className="sr-only">{activeLabel}ランキング</h3>
           <p className="metric-section-desc muted">{activeDesc}</p>
 
-          {activeMetric === "antiContacts" && unitTypesLoading ? (
+          {activeMetric !== null && usesUnitTypes(activeMetric) && unitTypesLoading ? (
             <div className="empty" role="status">
-              <p className="empty-title">アンチ数を集計中です</p>
+              <p className="empty-title">{activeLabel}を集計中です</p>
               <p className="empty-hint">兵種マスターを読み込んでいます。</p>
             </div>
-          ) : activeMetric === "antiContacts" && unitTypesError ? (
+          ) : activeMetric !== null && usesUnitTypes(activeMetric) && unitTypesError ? (
             <div className="empty" role="alert">
               <p className="empty-title">兵種マスターを取得できませんでした</p>
               <button

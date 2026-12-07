@@ -2189,7 +2189,7 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
     year?: number;
   }): string => {
     const { selfName, selfUnit, oppBranch, oppName = "相手", time, year = 1700 } = opts;
-    return `【1戦目】 ${year}年4月 ${time} 京都 己鯖 ${selfName} 某家 武特 ${selfUnit} 騎兵 槍 鞎 V.S. 敵国 ${oppName} 敵家 統特 ミニエー銃兵 ${oppBranch} 馬 旗 撤退 12`;
+    return `【1戦目】 ${year}年4月 ${time} 京都 己鯖 ${selfName} 某家 武特 ${selfUnit} 騎兵 槍 鞎 V.S. 敵国 ${oppName} 敵家 統特 ミニエー銃兵 ${oppBranch} 馬 旗 引分 12`;
   };
 
   it("buildAntiIndex は兵種→得意兵種の集合を作る（ダブルアンチは複数要素）", () => {
@@ -2202,16 +2202,17 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
   it("兵種の攻守両側で相互アンチを数え、対象期のログだけを集計する", () => {
     const master = [...unitTypes, { ...EMPTY_UNIT, name: "ミニエー銃兵", goodAgainst: "騎兵:" }];
     const attack = rec(antiLine({ selfName: "攻", selfUnit: "*独自兵(母衣衆)", oppBranch: "弓兵", time: "06/01 10:00" }));
-    const defense = rec("【1戦目】 1700年4月 06/03 10:00 京都 敵国 攻 某家 統特 ミニエー銃兵 弓兵 馬 旗 V.S. 己鯖 守 某家 武特 母衣衆 騎兵 槍 鞎 撤退 12");
+    const defense = rec("【1戦目】 1700年4月 06/03 10:00 京都 敵国 攻 某家 統特 ミニエー銃兵 弓兵 馬 旗 V.S. 己鯖 守 某家 武特 母衣衆 騎兵 槍 鞎 引分 12");
     const otherTerm = rec(antiLine({ selfName: "別期", selfUnit: "母衣衆", oppBranch: "歩兵", time: "06/01 10:02" }));
     attack.term = 1;
     defense.term = 1;
     otherTerm.term = 2;
     const log = [attack, defense, attack, otherTerm];
     const firstTerm = unitAntiSummary(collectUnitBattles(log.filter((record) => record.term === 1), "母衣衆"), master);
-    expect(firstTerm).toMatchObject({ antiContacts: 2, antiedContacts: 2, anti: { others: 2, decided: 0 }, antied: { others: 2, decided: 0 } });
+    // 出兵・守備とも母衣衆（弓兵に強い）とミニエー銃兵（騎兵に強い）の取り合い＝相互アンチ。
+    expect(firstTerm).toMatchObject({ antiContacts: 0, antiedContacts: 0, mutualContacts: 2, anti: { battles: 0 }, antied: { battles: 0 }, mutual: { others: 2, decided: 0 } });
     expect(unitAntiSummary(collectUnitBattles(log.filter((record) => record.term === 2), "母衣衆"), master)).toMatchObject({ antiContacts: 0, antiedContacts: 1 });
-    expect(unitAntiSummary([], master)).toMatchObject({ antiContacts: 0, antiedContacts: 0, anti: { decided: 0, winRate: 0 }, antied: { decided: 0, winRate: 0 } });
+    expect(unitAntiSummary([], master)).toMatchObject({ antiContacts: 0, antiedContacts: 0, mutualContacts: 0, anti: { decided: 0, winRate: 0 }, antied: { decided: 0, winRate: 0 }, mutual: { decided: 0, winRate: 0 } });
     expect(unitAntiSummary(collectUnitBattles([attack], "母衣衆"), [])).toMatchObject({ antiContacts: 0, antiedContacts: 0 });
   });
 
@@ -2227,10 +2228,13 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
       result: outcome.self.name === "甲" ? "win" : outcome.self.name === "乙" ? "loss" : "other",
     })), master);
     expect(summary).toMatchObject({
-      antiContacts: 2,
-      antiedContacts: 3,
-      anti: { wins: 1, losses: 0, others: 1, decided: 1, winRate: 1 },
-      antied: { wins: 1, losses: 1, others: 1, decided: 2, winRate: 0.5 },
+      // 甲・丙は取り合い（相互）、乙は一方的に取られた。一方的に取った戦闘はない。
+      antiContacts: 0,
+      antiedContacts: 1,
+      mutualContacts: 2,
+      anti: { battles: 0, decided: 0, winRate: 0 },
+      antied: { wins: 0, losses: 1, others: 0, decided: 1, winRate: 0 },
+      mutual: { wins: 1, losses: 0, others: 1, decided: 1, winRate: 1 },
     });
   });
 
@@ -2258,10 +2262,13 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
     expect(outcomes).toHaveLength(8);
     expect(summarize(outcomes)).toMatchObject({ wins: 4, losses: 3, others: 1 });
     expect(unitAntiSummary(outcomes, master)).toMatchObject({
-      antiContacts: 5,
-      antiedContacts: 5,
-      anti: { wins: 3, losses: 1, others: 1, decided: 4, winRate: 0.75 },
-      antied: { wins: 2, losses: 2, others: 1, decided: 4, winRate: 0.5 },
+      // 撤退した最後の相互アンチは数えない。
+      antiContacts: 2,
+      antiedContacts: 2,
+      mutualContacts: 2,
+      anti: { wins: 1, losses: 1, others: 0, decided: 2, winRate: 0.5 },
+      antied: { wins: 0, losses: 2, others: 0, decided: 2, winRate: 0 },
+      mutual: { wins: 2, losses: 0, others: 0, decided: 2, winRate: 1 },
     });
   });
 
@@ -2295,6 +2302,47 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
     expect(nobu.branch).toBe("騎兵");
   });
 
+  it("一方的に取られた戦闘は被アンチ、取り合った戦闘は相互アンチとして数える", () => {
+    // 相手の兵種はミニエー銃兵（騎兵に強い）。自分は騎兵・歩兵で比べる。
+    const master = [...unitTypes, { ...EMPTY_UNIT, name: "ミニエー銃兵", goodAgainst: "騎兵:" }];
+    const cavalry = antiLine({ selfName: "被", selfUnit: "母衣衆", oppBranch: "歩兵", oppName: "A", time: "06/05 10:00" });
+    const infantry = antiLine({ selfName: "被", selfUnit: "母衣衆", oppBranch: "歩兵", oppName: "B", time: "06/05 10:01" })
+      .replace("母衣衆 騎兵", "母衣衆 歩兵");
+    const defense =
+      "【1戦目】 1700年4月 06/05 10:02 京都 敵国 C 某家 統特 ミニエー銃兵 弓兵 馬 旗 V.S. 己鯖 被 某家 武特 母衣衆 騎兵 槍 鞎 引分 12";
+    const r = antiContactRanking([rec(cavalry), rec(infantry), rec(defense)], master)
+      .find((x) => x.name === "被")!;
+    expect(r.contacts).toBe(3);
+    // 一方的に取られたのは騎兵で戦った出兵の 1 件（歩兵で戦った戦闘は数えない）。
+    expect(r.antiedContacts).toBe(1);
+    expect(r.antiedRate).toBeCloseTo(1 / 3, 5);
+    // 守備で相手が弓兵のときは取り合い＝相互アンチ（アンチ数には含めない）。
+    expect(r.mutualContacts).toBe(1);
+    expect(r.mutualRate).toBeCloseTo(1 / 3, 5);
+    expect(r.antiContacts).toBe(0);
+  });
+
+  it("撤退した戦闘はアンチ・被アンチ・相互アンチと母数から除く", () => {
+    const master = [...unitTypes, { ...EMPTY_UNIT, name: "ミニエー銃兵", goodAgainst: "騎兵:" }];
+    const decided = antiLine({ selfName: "撤", selfUnit: "母衣衆", oppBranch: "歩兵", oppName: "A", time: "06/06 10:00" });
+    const retreats = [
+      antiLine({ selfName: "撤", selfUnit: "母衣衆", oppBranch: "歩兵", oppName: "B", time: "06/06 10:01" }),
+      antiLine({ selfName: "撤", selfUnit: "母衣衆", oppBranch: "弓兵", oppName: "C", time: "06/06 10:02" }),
+    ].map((line) => line.replace("引分 12", "撤退 0"));
+    const log = [decided, ...retreats].map((line) => rec(line));
+    expect(antiContactRanking(log, master).find((x) => x.name === "撤")).toMatchObject({
+      contacts: 1,
+      antiContacts: 0,
+      antiedContacts: 1,
+      mutualContacts: 0,
+    });
+    expect(unitAntiSummary(collectUnitBattles(log, "母衣衆"), master)).toMatchObject({
+      antiContacts: 0,
+      antiedContacts: 1,
+      mutualContacts: 0,
+    });
+  });
+
   it("兵種一覧に無い兵種は非アンチ（戦闘には数える）", () => {
     const log = [
       rec(antiLine({ selfName: "架空将", selfUnit: "架空兵", oppBranch: "弓兵", oppName: "A", time: "06/02 10:00" })),
@@ -2307,7 +2355,7 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
   it("守備側（右）でもアンチ戦闘を数える", () => {
     // 右側の武将「守」が母衣衆で、左（相手）の兵種が弓兵ならアンチ。
     const line =
-      "【1戦目】 1700年4月 06/03 10:00 京都 敵国 攻 某家 統特 ミニエー銃兵 弓兵 馬 旗 V.S. 己鯖 守 某家 武特 母衣衆 騎兵 槍 鞎 撤退 12";
+      "【1戦目】 1700年4月 06/03 10:00 京都 敵国 攻 某家 統特 ミニエー銃兵 弓兵 馬 旗 V.S. 己鯖 守 某家 武特 母衣衆 騎兵 槍 鞎 引分 12";
     const r = antiContactRanking([rec(line)], unitTypes).find((x) => x.name === "守")!;
     expect(r.contacts).toBe(1);
     expect(r.antiContacts).toBe(1);
@@ -2340,10 +2388,10 @@ describe("antiContactRanking / buildAntiIndex（指標: アンチ接触）", () 
     );
 
     expect(ownSide).toMatchObject([
-      { name: "攻", contacts: 1, antiContacts: 1 },
+      { name: "攻", contacts: 1, antiContacts: 0, antiedContacts: 0, mutualContacts: 1 },
     ]);
     expect(opponentSide).toMatchObject([
-      { name: "守", contacts: 1, antiContacts: 1 },
+      { name: "守", contacts: 1, antiContacts: 0, mutualContacts: 1 },
     ]);
   });
 
