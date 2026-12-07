@@ -204,7 +204,7 @@ export function DetailSummary({ summary, antiSummary, sides }: DetailSummaryProp
               ].map(({ label, contacts, stats }) => (
                 <tr key={label}>
                   <th scope="row">{label}</th>
-                  <td>{contacts.toLocaleString("ja-JP")}</td>
+                  <td>{contacts.toLocaleString("ja-JP")}戦</td>
                   <td>
                     <span className="unit-summary-record">
                       <span className="stat-win-text">{stats.wins.toLocaleString("ja-JP")}勝</span>

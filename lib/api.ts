@@ -192,6 +192,11 @@ export function invalidateUnitTypesCache(): void {
   unitTypesInflight = null;
 }
 
+/** 取得済みの兵種一覧（未取得なら null）。画面の初期表示で読み込み待ちを省くために使う。 */
+export function cachedUnitTypes(): UnitType[] | null {
+  return unitTypesCache;
+}
+
 /** 兵種一覧を取得（キャッシュ優先）。force=true で必ず再取得する。 */
 export async function fetchUnitTypes(force = false): Promise<UnitType[]> {
   if (!force && unitTypesCache) return unitTypesCache;

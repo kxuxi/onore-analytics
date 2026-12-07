@@ -1,9 +1,9 @@
 "use client";
 
 import { PeriodSelector, useRankingPeriod } from "@/components/PeriodSelector";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BattleRecord, UnitType, WarlordMap } from "@/lib/types";
-import { fetchUnitTypes } from "@/lib/api";
+import { cachedUnitTypes, fetchUnitTypes } from "@/lib/api";
 import { EmptyState } from "@/components/EmptyState";
 import { FilterSelect } from "@/components/FilterSelect";
 import { SearchBox } from "@/components/SearchBox";
@@ -12,6 +12,7 @@ import {
   type ActiveFilter,
 } from "@/components/FilterPanel";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { readMetricsView, saveMetricsView } from "@/lib/metricsViewMemory";
 import {
   antiContactRanking,
   breakthroughRanking,
@@ -439,25 +440,50 @@ function MetricRowItem({
  * 抜き数・抜き率は出兵側の枚抜き（突破）を集計したもの。いずれも「対象の期」で
  * フィルタ済みのログから算出する。
  */
+/** 直近の集計結果（同じ条件なら画面を作り直しても再集計しない）。 */
+let rankingCache: {
+  log: BattleRecord[];
+  db: WarlordMap | undefined;
+  rangeKey: string;
+  faction: string;
+  unitTypes: UnitType[] | null;
+  rows: MetricRow[];
+} | null = null;
+
 export function MetricsTab({ log, db, onSelectWarlord }: Props) {
+  // 武将詳細から戻ったときは、移る前の画面（指標・絞り込み・スクロール位置）を復元する。
+  const [restored] = useState(readMetricsView);
   // null = サマリー（各指標TOP3）、非null = その指標の詳細ランキング。
-  const [activeMetric, setActiveMetric] = useState<SortKey | null>(null);
-  const [minContacts, setMinContacts] = useState(DEFAULT_MIN_CONTACTS);
-  const [query, setQuery] = useState("");
-  const [faction, setFaction] = useState("");
-  const [branch, setBranch] = useState("");
-  const [warlordTypes, setWarlordTypes] = useState<string[]>([]);
+  const [activeMetric, setActiveMetric] = useState<SortKey | null>(() =>
+    SORT_OPTIONS.some((o) => o.key === restored?.activeMetric)
+      ? (restored!.activeMetric as SortKey)
+      : null
+  );
+  const [minContacts, setMinContacts] = useState(
+    restored?.minContacts ?? DEFAULT_MIN_CONTACTS
+  );
+  const [query, setQuery] = useState(restored?.query ?? "");
+  const [faction, setFaction] = useState(restored?.faction ?? "");
+  const [branch, setBranch] = useState(restored?.branch ?? "");
+  const [warlordTypes, setWarlordTypes] = useState<string[]>(
+    restored?.warlordTypes ?? []
+  );
   const [pendingWarlordType, setPendingWarlordType] = useState("");
-  const [excludePoliticians, setExcludePoliticians] = useState(false);
-  const [showFilter, setShowFilter] = useState(DEFAULT_RANKING_FILTERS_OPEN);
+  const [excludePoliticians, setExcludePoliticians] = useState(
+    restored?.excludePoliticians ?? false
+  );
+  const [showFilter, setShowFilter] = useState(
+    restored?.showFilter ?? DEFAULT_RANKING_FILTERS_OPEN
+  );
   const {
     periods,
     periodKey,
     setPeriodKey,
     period: range,
-  } = useRankingPeriod(log, DEFAULT_PERIOD_KEY);
-  const [unitTypes, setUnitTypes] = useState<UnitType[] | null>(null);
-  const [unitTypesLoading, setUnitTypesLoading] = useState(true);
+  } = useRankingPeriod(log, restored?.periodKey ?? DEFAULT_PERIOD_KEY);
+  // 取得済みなら最初から使い、読み込み前後で 2 回集計し直すのを避ける。
+  const [unitTypes, setUnitTypes] = useState<UnitType[] | null>(cachedUnitTypes);
+  const [unitTypesLoading, setUnitTypesLoading] = useState(() => cachedUnitTypes() == null);
   const [unitTypesError, setUnitTypesError] = useState(false);
 
   const loadUnitTypes = useCallback(async () => {
@@ -473,7 +499,7 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
   }, []);
 
   useEffect(() => {
-    void loadUnitTypes();
+    if (cachedUnitTypes() == null) void loadUnitTypes();
   }, [loadUnitTypes]);
   const availableFactions = useMemo(
     () => factionsInYearRange(log, range),
@@ -489,7 +515,20 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
   }, [availableFactions, faction]);
 
   // PontaPoint・枚抜き・旧武将ランキングの各指標を武将ごとに統合する。
+  const rangeKey = range?.key ?? "";
   const ranking = useMemo<MetricRow[]>(() => {
+    // 武将詳細から戻るたびに画面が作り直されるため、同じ条件の集計結果は使い回す。
+    const cached = rankingCache;
+    if (
+      cached &&
+      cached.log === log &&
+      cached.db === db &&
+      cached.rangeKey === rangeKey &&
+      cached.faction === faction &&
+      cached.unitTypes === unitTypes
+    ) {
+      return cached.rows;
+    }
     const byName = new Map<string, MetricRow>();
     for (const p of pontaPointRanking(log, db, range, faction)) {
       const row = createMetricRow(p.name, p.faction, p.branch);
@@ -560,8 +599,11 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
         r.battles > 0 ? (r.attackWins + r.defenseWins) / r.battles : 0;
       r.warlordType = db?.[r.name]?.type?.trim() || undefined;
     }
+    rankingCache = { log, db, rangeKey, faction, unitTypes, rows };
     return rows;
-  }, [log, db, range, faction, unitTypes]);
+    // range は rangeKey で比較する（画面を作り直すと期間の参照が変わるため）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [log, db, rangeKey, faction, unitTypes]);
 
   // 兵種の選択肢（集計対象から収集）。
   const branchOptions = useMemo(() => {
@@ -644,6 +686,42 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
     : undefined;
   const activeLabel = activeOption?.label ?? "";
   const activeDesc = activeOption?.desc ?? "";
+
+  // 表示状態を控え、武将詳細から戻ったときに復元できるようにする。
+  // 武将詳細へ移る直前に、表示状態とスクロール位置を控える。
+  const selectWarlord = useCallback(
+    (name: string) => {
+      saveMetricsView({
+        activeMetric,
+        minContacts,
+        query,
+        faction,
+        branch,
+        warlordTypes,
+        excludePoliticians,
+        showFilter,
+        periodKey,
+        scrollY: window.scrollY,
+      });
+      onSelectWarlord(name);
+    },
+    [onSelectWarlord, activeMetric, minContacts, query, faction, branch, warlordTypes, excludePoliticians, showFilter, periodKey]
+  );
+
+  // 戻ってきたときは、一覧が描画されて（兵種マスターが必要な指標は読み込み後）から
+  // 元のスクロール位置へ戻す。1 回だけ行う。
+  const pendingScrollRef = useRef(restored && restored.scrollY > 0 ? restored.scrollY : null);
+  const waitingUnitTypes = activeMetric !== null && usesUnitTypes(activeMetric) && unitTypesLoading;
+  useEffect(() => {
+    const y = pendingScrollRef.current;
+    if (y == null || waitingUnitTypes) return;
+    // 実際に戻したときに済みにする（予約が取り消されたら次の実行でやり直す）。
+    const frameId = window.requestAnimationFrame(() => {
+      pendingScrollRef.current = null;
+      window.scrollTo(0, y);
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [waitingUnitTypes]);
 
   // 詳細ビューを開く（一覧で指定した絞り込みは引き継ぐ）。
   const openDetail = useCallback((metric: SortKey) => {
@@ -877,7 +955,7 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
                         r={r}
                         rank={i + 1}
                         metric={opt.key}
-                        onSelectWarlord={onSelectWarlord}
+                        onSelectWarlord={selectWarlord}
                       />
                     ))}
                   </ol>
@@ -934,7 +1012,7 @@ export function MetricsTab({ log, db, onSelectWarlord }: Props) {
                   r={r}
                   rank={i + 1}
                   metric={activeMetric}
-                  onSelectWarlord={onSelectWarlord}
+                  onSelectWarlord={selectWarlord}
                 />
               ))}
             </ol>
