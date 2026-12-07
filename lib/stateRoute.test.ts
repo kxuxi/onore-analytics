@@ -14,9 +14,14 @@ const prismaMock = vi.hoisted(() => ({
   },
   $transaction: vi.fn(),
 }));
+const saveImportBatch = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
-vi.mock("@/lib/authGuard", () => ({ requireAdmin: () => null }));
+vi.mock("@/lib/authGuard", () => ({
+  requireAdmin: () => null,
+  getSessionUser: () => ({ uid: 1, username: "admin", exp: 0 }),
+}));
+vi.mock("@/lib/importBatch", () => ({ saveImportBatch }));
 
 import { POST } from "@/app/api/state/route";
 import { warlordKey } from "@/lib/storage";
@@ -122,5 +127,68 @@ describe("POST /api/state", () => {
       },
       log: [],
     });
+  });
+
+  it("取り込み前の武将を控え、控えに失敗しても登録は成功させる", async () => {
+    const line =
+      "【1戦目】 1583年4月 07/25 20:00 京都 織田 信長 織田家 武特 騎馬隊 騎兵 槍 鎧 " +
+      "V.S. 武田 勝頼 武田家 統特 騎馬隊 騎兵 馬 旗 信長の勝利 12";
+    const warlord = (name: string) => ({
+      name,
+      type: "武特",
+      branch: "騎兵",
+      term: 150,
+      updatedAt: 1,
+    });
+    const request = () =>
+      new Request("http://localhost/api/state?term=150", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          warlords: [warlord("信長"), warlord("勝頼")],
+          records: [{ line, term: 150, savedAt: 1 }],
+        }),
+      });
+    // 信長だけが取り込み前から居る。
+    prismaMock.warlord.findMany.mockResolvedValue([
+      {
+        name: "信長",
+        household: null,
+        faction: "織田",
+        type: "武特",
+        branch: "騎兵",
+        unit: null,
+        battleAt: null,
+        lastActionAt: null,
+        actions: [],
+        term: 150,
+        updatedAt: BigInt(0),
+        power: null,
+        intelligence: null,
+        leadership: null,
+        politics: null,
+        strategy: null,
+        selfPr: null,
+        maxTroops: null,
+        statsRaw: null,
+        iconUrl: null,
+      },
+    ]);
+    prismaMock.battleRecord.createMany.mockResolvedValue({ count: 1 });
+
+    expect((await POST(request())).status).toBe(200);
+    const saved = saveImportBatch.mock.calls[0][0];
+    expect(saved).toMatchObject({ term: 150, username: "admin", recordCount: 1 });
+    // 履歴に付けた目印と同じ値で控える（取り消しはこの値で履歴を特定する）。
+    const { data } = prismaMock.battleRecord.createMany.mock.calls[0][0];
+    expect(BigInt(saved.savedAt)).toBe(data[0].savedAt);
+    expect(saved.snapshots).toEqual([
+      { name: "信長", term: 150, before: expect.objectContaining({ faction: "織田" }) },
+      { name: "勝頼", term: 150, before: null },
+    ]);
+
+    saveImportBatch.mockRejectedValueOnce(new Error("table missing"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await POST(request())).status).toBe(200);
   });
 });

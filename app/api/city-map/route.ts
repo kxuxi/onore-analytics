@@ -54,7 +54,7 @@ export async function GET(request: Request) {
     if (!user) return unauthorized();
     return cityMapJson({ source: user.cityMapSource });
   } catch (error) {
-    return withNoStore(errorResponse("GET", error));
+    return withNoStore(await errorResponse("GET", error));
   }
 }
 
@@ -102,6 +102,6 @@ export async function PUT(request: Request) {
     if (updated.count === 0) return unauthorized();
     return cityMapJson({ source });
   } catch (error) {
-    return withNoStore(errorResponse("PUT", error));
+    return withNoStore(await errorResponse("PUT", error));
   }
 }

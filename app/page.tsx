@@ -802,6 +802,7 @@ export default function HomePage() {
             onSelectEquip={selectEquip}
             onDelete={handleDeleteBattle}
             onBulkDelete={handleBulkDeleteBattles}
+            onImportUndone={refresh}
           />
         );
       case "scout":
@@ -977,6 +978,7 @@ export default function HomePage() {
     handleChangeTheme,
     handleDeleteBattle,
     handleBulkDeleteBattles,
+    refresh,
     handleDeleteFaction,
     handleCleanupSkewed,
     pastLogMode,

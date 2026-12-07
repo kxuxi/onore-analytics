@@ -26,7 +26,7 @@ export async function GET() {
     });
     return wikiJson(pages);
   } catch (error) {
-    return withWikiNoStore(errorResponse("GET", error));
+    return withWikiNoStore(await errorResponse("GET", error));
   }
 }
 
@@ -50,6 +50,6 @@ export async function POST(request: Request) {
     const page = await prisma.wikiPage.create({ data: input.value });
     return wikiJson(page, { status: 201 });
   } catch (error) {
-    return withWikiNoStore(errorResponse("POST", error));
+    return withWikiNoStore(await errorResponse("POST", error));
   }
 }

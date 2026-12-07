@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import { SIDEBAR_INIT_SCRIPT } from "@/lib/sidebarLayout";
+import { ErrorReporter } from "@/components/ErrorReporter";
 import "./globals.css";
 
 const SITE_NAME = "ONORE ANALYTICS";
@@ -67,6 +68,7 @@ export default function RootLayout({
       </head>
       <body>
         {children}
+        <ErrorReporter />
         <Analytics />
       </body>
     </html>

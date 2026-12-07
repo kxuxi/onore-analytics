@@ -6,6 +6,7 @@ import { FactionTab } from "@/components/tabs/FactionTab";
 import { resolveTheme, type ResolvedTheme, type ThemePref } from "@/lib/theme";
 import type { FactionColorMap } from "@/lib/factionColors";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { MonitoringPanel } from "./MonitoringPanel";
 
 interface Props {
   db: WarlordMap;
@@ -193,6 +194,8 @@ export function SettingsTab({
           </div>
         </section>
       )}
+
+      {isAdmin && <MonitoringPanel />}
     </>
   );
 }

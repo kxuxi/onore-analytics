@@ -29,6 +29,8 @@ export interface WarCondition {
   direction: "gte" | "lte";
   /** ゲーム画面に出る倍率（表示のみ）。 */
   multiplier: number;
+  /** 合計値に固有の名前がある場合の表示名（例: 戦闘力）。 */
+  label?: string;
 }
 
 const gte = (...stats: StatKey[]): WarCondition => ({
@@ -40,7 +42,7 @@ const gte = (...stats: StatKey[]): WarCondition => ({
 
 /**
  * ゲームの選択肢と同じ並び。
- * 「戦闘力、敵以下」は戦闘力の値を持っていないため判定対象に含めていない。
+ * 戦闘力は「武力＋知力＋統率」の合計として判定する。
  */
 export const WAR_CONDITIONS: WarCondition[] = [
   gte("intelligence"),
@@ -50,12 +52,19 @@ export const WAR_CONDITIONS: WarCondition[] = [
   gte("power", "leadership"),
   gte("leadership", "intelligence"),
   gte("intelligence", "power"),
+  {
+    key: "combat:lte",
+    stats: ["power", "intelligence", "leadership"],
+    direction: "lte",
+    multiplier: 0.9,
+    label: "戦闘力",
+  },
   { key: "strategy:lte", stats: ["strategy"], direction: "lte", multiplier: 0.8 },
 ];
 
 /** 比較する能力値の名前（例: "武力＋統率"）。 */
 export function conditionStatLabel(c: WarCondition): string {
-  return c.stats.map((s) => STAT_LABEL[s]).join("＋");
+  return c.label ?? c.stats.map((s) => STAT_LABEL[s]).join("＋");
 }
 
 /** ゲーム画面と同じ表記（例: "知力、敵以上 ×0.9"）。 */
