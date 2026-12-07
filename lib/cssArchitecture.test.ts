@@ -112,7 +112,7 @@ describe("global CSS architecture", () => {
     );
 
     expect(responsive).toMatch(
-      /@media \(max-width: 480px\)\s*\{[\s\S]*?\.main\s*\{\s*padding:\s*12px 10px 80px;\s*\}[\s\S]*?\.main:has\(> #main-panel > \.subtabs\)\s*\{\s*padding-top:\s*0;\s*\}/
+      /@media \(max-width: 480px\)\s*\{[\s\S]*?\.main\s*\{\s*padding:\s*12px 10px 80px;\s*\}[\s\S]*?\.main:has\(> #main-panel > \.list-view:not\(\[hidden\]\) > \.subtabs\)\s*\{\s*padding-top:\s*0;\s*\}/
     );
   });
 
