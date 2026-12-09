@@ -8,11 +8,13 @@ const prismaMock = vi.hoisted(() => ({
   battleRecord: {
     findMany: vi.fn(),
     createMany: vi.fn(),
+    aggregate: vi.fn(),
   },
   unitType: {
     createMany: vi.fn(),
   },
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 const saveImportBatch = vi.hoisted(() => vi.fn());
 
@@ -23,7 +25,8 @@ vi.mock("@/lib/authGuard", () => ({
 }));
 vi.mock("@/lib/importBatch", () => ({ saveImportBatch }));
 
-import { POST } from "@/app/api/state/route";
+import { GET, POST } from "@/app/api/state/route";
+import { GET as GET_VERSION } from "@/app/api/state/version/route";
 import { warlordKey } from "@/lib/storage";
 
 function postRequest(term?: number): Request {
@@ -41,9 +44,61 @@ beforeEach(() => {
   prismaMock.battleRecord.findMany.mockResolvedValue([]);
   prismaMock.battleRecord.createMany.mockResolvedValue({ count: 0 });
   prismaMock.unitType.createMany.mockResolvedValue({ count: 0 });
+  prismaMock.battleRecord.aggregate.mockResolvedValue({
+    _count: { _all: 3 },
+    _max: { id: 9 },
+  });
+  prismaMock.$queryRaw.mockResolvedValue([
+    { n: 2, h: "0123456789abcdef0123456789abcdef" },
+  ]);
   prismaMock.$transaction.mockImplementation(async (queries: unknown[]) =>
     Promise.all(queries)
   );
+});
+
+const CURRENT_VERSION = "3-9-2-0123456789abcdef";
+
+describe("GET /api/state/version", () => {
+  it("戦闘履歴の件数・最大idと武将の内容から版を作り、期で絞り込む", async () => {
+    const response = await GET_VERSION(
+      new Request("http://localhost/api/state/version?term=152")
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ version: CURRENT_VERSION });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(prismaMock.battleRecord.aggregate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { term: 152 } })
+    );
+  });
+});
+
+describe("GET /api/state", () => {
+  it("URLの版が現在の版と一致するときは長期キャッシュを許可する", async () => {
+    const response = await GET(
+      new Request(`http://localhost/api/state?term=152&v=${CURRENT_VERSION}`)
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, s-maxage=31536000, immutable"
+    );
+  });
+
+  it("URLの版が古いときはキャッシュさせない", async () => {
+    const response = await GET(
+      new Request("http://localhost/api/state?term=152&v=1-1-1-old")
+    );
+
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("版なしのときは版を調べず、キャッシュさせない", async () => {
+    const response = await GET(new Request("http://localhost/api/state?term=152"));
+
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(prismaMock.battleRecord.aggregate).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/state", () => {

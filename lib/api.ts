@@ -28,12 +28,36 @@ export type RegisterResponse = StateResponse & {
 };
 
 /** 武将DB + 戦闘履歴を取得。term を数値で渡すとその期の log のみ、
- *  省略または "all" で全期間の log を返す（db は常に全件）。 */
+ *  省略または "all" で全期間の log を返す（db は常に全件）。
+ *
+ *  本体は数MBあるため、先に軽量な版（内容が変わると変わる値）を取得して URL に付け、
+ *  CDN とブラウザの長期キャッシュから読む。版が取れないときはキャッシュせずに取得する。 */
 export async function fetchState(term?: number | "all"): Promise<StateResponse> {
-  const q = typeof term === "number" ? `?term=${term}` : "";
-  const res = await fetch(`/api/state${q}`, { cache: "no-store" });
+  const params = new URLSearchParams();
+  if (typeof term === "number") params.set("term", String(term));
+  const version = await fetchStateVersion(params.toString());
+  if (version) params.set("v", version);
+  const q = params.toString();
+  const res = await fetch(
+    `/api/state${q ? `?${q}` : ""}`,
+    version ? undefined : { cache: "no-store" }
+  );
   if (!res.ok) throw new Error("状態の取得に失敗しました");
   return res.json();
+}
+
+async function fetchStateVersion(query: string): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/state/version${query ? `?${query}` : ""}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    const version = (body as { version?: unknown } | null)?.version;
+    return typeof version === "string" && version ? version : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 戦闘履歴に存在する期番号の一覧（新しい順）。期セレクタ用の軽量エンドポイント。 */
