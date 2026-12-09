@@ -3,6 +3,7 @@ import type { UnitType } from "./types";
 import {
   bulkUpsertUnitTypes,
   deleteUnitType,
+  fetchState,
   fetchUnitTypes,
   importWarlordStats,
   invalidateUnitTypesCache,
@@ -91,6 +92,49 @@ describe("importWarlordStats", () => {
     await expect(importWarlordStats([])).rejects.toThrow(
       "管理者権限が必要です"
     );
+  });
+});
+
+describe("fetchState", () => {
+  const state = { db: {}, log: [] };
+
+  it("先に版を取得し、版つきURLをキャッシュ可能な形で取得する", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ version: "3-9-2-abc" }))
+      .mockResolvedValueOnce(jsonResponse(state));
+
+    await expect(fetchState(152)).resolves.toEqual(state);
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/state/version?term=152", {
+      cache: "no-store",
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/state?term=152&v=3-9-2-abc",
+      undefined
+    );
+  });
+
+  it("全期間では期を付けずに版だけを付ける", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ version: "3-9-2-abc" }))
+      .mockResolvedValueOnce(jsonResponse(state));
+
+    await fetchState("all");
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/state/version", {
+      cache: "no-store",
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/state?v=3-9-2-abc", undefined);
+  });
+
+  it("版を取得できないときはキャッシュせずに取得する", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ error: "x" }, 500))
+      .mockResolvedValueOnce(jsonResponse(state));
+
+    await expect(fetchState(152)).resolves.toEqual(state);
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/state?term=152", {
+      cache: "no-store",
+    });
   });
 });
 

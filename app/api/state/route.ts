@@ -6,6 +6,11 @@ import { saveImportBatch } from "@/lib/importBatch";
 import { mergeWarlords, warlordKey } from "@/lib/storage";
 import { battleKey } from "@/lib/parser";
 import {
+  STATE_IMMUTABLE_CACHE_CONTROL,
+  parseTermParam,
+  stateVersion,
+} from "@/lib/stateVersion";
+import {
   BODY_MUST_BE_OBJECT_ERROR,
   INVALID_JSON_BODY_ERROR,
   isObject,
@@ -123,22 +128,25 @@ function parseStateBody(
   return { warlords: warlords as Warlord[], records: records as BattleRecord[] };
 }
 
-/**
- * ?term=N クエリを検証して返す。正の整数のときのみその期で絞り込み、
- * 未指定・"all"・不正値は undefined（全期間）を返す（既存 client との後方互換）。
- */
-function parseTermParam(req: Request): number | undefined {
-  const raw = new URL(req.url).searchParams.get("term");
-  if (!raw || raw === "all") return undefined;
-  const n = Number(raw);
-  return Number.isInteger(n) && n > 0 ? n : undefined;
-}
-
 export async function GET(req: Request) {
   try {
     const term = parseTermParam(req);
+    // URL の版（v）が現在の版と一致するときだけ長期キャッシュを許可する。
+    // 版なし・不一致の応答をキャッシュさせると、古い内容が残り続けてしまう。
+    const requested = new URL(req.url).searchParams.get("v");
+    const current = requested ? await stateVersion(term) : null;
     const [db, log] = await Promise.all([loadMap(), loadLog(term)]);
-    return NextResponse.json({ db, log });
+    return NextResponse.json(
+      { db, log },
+      {
+        headers: {
+          "Cache-Control":
+            requested && requested === current
+              ? STATE_IMMUTABLE_CACHE_CONTROL
+              : "no-store",
+        },
+      }
+    );
   } catch (err) {
     return errorResponse("GET", err);
   }
