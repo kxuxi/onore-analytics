@@ -74,6 +74,8 @@
   font-weight: var(--font-weight-bold);
   line-height: var(--line-height-heading);
   word-break: break-word;
+  /* .panel h2 の大文字化を打ち消す（武将名などは入力どおりに表示する） */
+  text-transform: none;
 }
 
 /* 遷移時のプログラム的フォーカスでは枠線を出さない（キーボード操作時のみ表示） */
