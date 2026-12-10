@@ -15,6 +15,7 @@ import {
 import type { Warlord, WarlordMap } from "@/lib/types";
 import { warlordKey } from "@/lib/storage";
 import { isStorableIconUrl } from "@/lib/warlordStats";
+import { TERM_REQUIRED_ERROR, parseTermParam } from "@/lib/stateVersion";
 
 export const dynamic = "force-dynamic";
 
@@ -24,8 +25,9 @@ function rowToWarlord(r: WarlordRow): Warlord {
   return { ...warlordCoreRowToDto(r), term: r.term };
 }
 
-async function loadMap(): Promise<WarlordMap> {
-  const rows = (await prisma.warlord.findMany()) as WarlordRow[];
+/** 応答する武将は表示中の期の分だけ（画面は期ごとに表示する）。 */
+async function loadMap(term: number): Promise<WarlordMap> {
+  const rows = (await prisma.warlord.findMany({ where: { term } })) as WarlordRow[];
   const map: WarlordMap = {};
   for (const r of rows) map[warlordKey(r.name, r.term)] = rowToWarlord(r);
   return map;
@@ -85,6 +87,8 @@ export async function POST(req: Request) {
   try {
     const denied = requireAdmin();
     if (denied) return denied;
+    const responseTerm = parseTermParam(req);
+    if (responseTerm == null) return badRequest(TERM_REQUIRED_ERROR);
     const bodyResult = await readJsonBody(req);
     if (!bodyResult.ok) {
       return badRequest(INVALID_JSON_BODY_ERROR);
@@ -151,7 +155,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = await loadMap();
+    const db = await loadMap(responseTerm);
     return NextResponse.json({ db, updated, created });
   } catch (err) {
     return errorResponse("POST", err);

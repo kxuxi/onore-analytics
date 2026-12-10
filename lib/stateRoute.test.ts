@@ -8,7 +8,6 @@ const prismaMock = vi.hoisted(() => ({
   battleRecord: {
     findMany: vi.fn(),
     createMany: vi.fn(),
-    aggregate: vi.fn(),
   },
   unitType: {
     createMany: vi.fn(),
@@ -44,13 +43,15 @@ beforeEach(() => {
   prismaMock.battleRecord.findMany.mockResolvedValue([]);
   prismaMock.battleRecord.createMany.mockResolvedValue({ count: 0 });
   prismaMock.unitType.createMany.mockResolvedValue({ count: 0 });
-  prismaMock.battleRecord.aggregate.mockResolvedValue({
-    _count: { _all: 3 },
-    _max: { id: 9 },
-  });
-  prismaMock.$queryRaw.mockResolvedValue([
-    { n: 2, h: "0123456789abcdef0123456789abcdef" },
-  ]);
+  // 版の計算は戦闘履歴と武将の2つの集計クエリ。SQL の対象テーブルで返す行を分ける。
+  prismaMock.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) =>
+    strings.join("").includes('"BattleRecord"')
+      ? [
+          { term: 152, n: 3, max_id: 9 },
+          { term: 151, n: 5, max_id: 7 },
+        ]
+      : [{ term: 152, n: 2, h: "0123456789abcdef0123456789abcdef" }]
+  );
   prismaMock.$transaction.mockImplementation(async (queries: unknown[]) =>
     Promise.all(queries)
   );
@@ -59,7 +60,7 @@ beforeEach(() => {
 const CURRENT_VERSION = "3-9-2-0123456789abcdef";
 
 describe("GET /api/state/version", () => {
-  it("戦闘履歴の件数・最大idと武将の内容から版を作り、期で絞り込む", async () => {
+  it("期を指定すると、その期の戦闘履歴の件数・最大idと武将の内容から版を返す", async () => {
     const response = await GET_VERSION(
       new Request("http://localhost/api/state/version?term=152")
     );
@@ -67,9 +68,16 @@ describe("GET /api/state/version", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ version: CURRENT_VERSION });
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(prismaMock.battleRecord.aggregate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { term: 152 } })
+  });
+
+  it("期を省略すると全期の版をまとめて返し、武将のいない期も版を持つ", async () => {
+    const response = await GET_VERSION(
+      new Request("http://localhost/api/state/version")
     );
+
+    await expect(response.json()).resolves.toEqual({
+      versions: { "152": CURRENT_VERSION, "151": "5-7-0-" },
+    });
   });
 });
 
@@ -97,8 +105,29 @@ describe("GET /api/state", () => {
     const response = await GET(new Request("http://localhost/api/state?term=152"));
 
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(prismaMock.battleRecord.aggregate).not.toHaveBeenCalled();
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
   });
+
+  it("武将と戦闘履歴はその期の分だけを読む", async () => {
+    await GET(new Request("http://localhost/api/state?term=152"));
+
+    expect(prismaMock.warlord.findMany).toHaveBeenCalledWith({ where: { term: 152 } });
+    expect(prismaMock.battleRecord.findMany).toHaveBeenCalledWith({
+      where: { term: 152 },
+      orderBy: { id: "asc" },
+    });
+  });
+
+  it.each(["", "?term=all", "?term=0"])(
+    "期の指定がない・不正（%s）なら全期間は返さず400にする",
+    async (query) => {
+      const response = await GET(new Request(`http://localhost/api/state${query}`));
+
+      expect(response.status).toBe(400);
+      expect(prismaMock.battleRecord.findMany).not.toHaveBeenCalled();
+      expect(prismaMock.warlord.findMany).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe("POST /api/state", () => {
@@ -112,17 +141,15 @@ describe("POST /api/state", () => {
     });
   });
 
-  it("term未指定時は後方互換のため全期間の履歴を取得する", async () => {
+  it("term未指定時は登録せずに400を返す", async () => {
     const response = await POST(postRequest());
 
-    expect(response.status).toBe(200);
-    expect(prismaMock.battleRecord.findMany).toHaveBeenCalledWith({
-      where: undefined,
-      orderBy: { id: "asc" },
-    });
+    expect(response.status).toBe(400);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.battleRecord.findMany).not.toHaveBeenCalled();
   });
 
-  it("登録前は入力に含まれる武将だけを読み、登録後は全件を返す", async () => {
+  it("登録前は入力に含まれる武将だけを読み、登録後は登録期の武将を返す", async () => {
     const warlord = {
       name: "織田信長",
       type: "武特",
@@ -168,7 +195,9 @@ describe("POST /api/state", () => {
     expect(prismaMock.warlord.findMany).toHaveBeenNthCalledWith(1, {
       where: { name: { in: ["織田信長"] } },
     });
-    expect(prismaMock.warlord.findMany).toHaveBeenNthCalledWith(2);
+    expect(prismaMock.warlord.findMany).toHaveBeenNthCalledWith(2, {
+      where: { term: 147 },
+    });
     expect(prismaMock.warlord.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { name_term: { name: "織田信長", term: 147 } },

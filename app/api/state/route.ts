@@ -7,6 +7,7 @@ import { mergeWarlords, warlordKey } from "@/lib/storage";
 import { battleKey } from "@/lib/parser";
 import {
   STATE_IMMUTABLE_CACHE_CONTROL,
+  TERM_REQUIRED_ERROR,
   parseTermParam,
   stateVersion,
 } from "@/lib/stateVersion";
@@ -61,13 +62,21 @@ function warlordToRow(w: Warlord) {
   };
 }
 
-async function loadMap(names?: ReadonlySet<string>): Promise<WarlordMap> {
+/**
+ * 武将を (name, term) キーの map で返す。names を渡すとその名前だけ、
+ * term を渡すとその期だけを読む（応答は期ごと。全期の武将は返さない）。
+ */
+async function loadMap(
+  filter: { names?: ReadonlySet<string>; term?: number }
+): Promise<WarlordMap> {
+  const { names, term } = filter;
   if (names?.size === 0) return {};
-  const rows = names
-    ? await prisma.warlord.findMany({
-        where: { name: { in: Array.from(names) } },
-      })
-    : await prisma.warlord.findMany();
+  const rows = await prisma.warlord.findMany({
+    where: {
+      ...(names ? { name: { in: Array.from(names) } } : {}),
+      ...(term != null ? { term } : {}),
+    },
+  });
   const map: WarlordMap = {};
   // 同名でも期が違えば別レコード（その期の所属国を保持する）。
   for (const r of rows as WarlordRow[])
@@ -75,9 +84,9 @@ async function loadMap(names?: ReadonlySet<string>): Promise<WarlordMap> {
   return map;
 }
 
-async function loadLog(term?: number): Promise<BattleRecord[]> {
+async function loadLog(term: number): Promise<BattleRecord[]> {
   const rows = await prisma.battleRecord.findMany({
-    where: term != null ? { term } : undefined,
+    where: { term },
     orderBy: { id: "asc" },
   });
   return rows.map((r) => ({
@@ -131,11 +140,12 @@ function parseStateBody(
 export async function GET(req: Request) {
   try {
     const term = parseTermParam(req);
+    if (term == null) return badRequest(TERM_REQUIRED_ERROR);
     // URL の版（v）が現在の版と一致するときだけ長期キャッシュを許可する。
     // 版なし・不一致の応答をキャッシュさせると、古い内容が残り続けてしまう。
     const requested = new URL(req.url).searchParams.get("v");
     const current = requested ? await stateVersion(term) : null;
-    const [db, log] = await Promise.all([loadMap(), loadLog(term)]);
+    const [db, log] = await Promise.all([loadMap({ term }), loadLog(term)]);
     return NextResponse.json(
       { db, log },
       {
@@ -157,6 +167,7 @@ export async function POST(req: Request) {
     const denied = requireAdmin();
     if (denied) return denied;
     const responseTerm = parseTermParam(req);
+    if (responseTerm == null) return badRequest(TERM_REQUIRED_ERROR);
     const bodyResult = await readJsonBody(req);
     if (!bodyResult.ok) {
       return badRequest(INVALID_JSON_BODY_ERROR);
@@ -167,7 +178,7 @@ export async function POST(req: Request) {
 
     const changedNames = new Set(warlords.map((w) => w.name));
     // マージが参照するのは入力と同名の武将だけ。登録前の全件読み込みを避ける。
-    const existing = await loadMap(changedNames);
+    const existing = await loadMap({ names: changedNames });
     const { map, added, updated } = mergeWarlords(existing, warlords);
 
     // 書き戻すのは入力に含まれた (name, term) のレコードだけ。
@@ -243,9 +254,11 @@ export async function POST(req: Request) {
       }
     }
 
-    // term 未指定時は従来どおり全期間を返す。登録画面は登録先の期を指定し、
-    // 数万件の無関係な履歴を再送しない。
-    const [db, log] = await Promise.all([loadMap(), loadLog(responseTerm)]);
+    // 応答は登録先の期の武将と戦闘履歴だけ（画面は期ごとに表示する）。
+    const [db, log] = await Promise.all([
+      loadMap({ term: responseTerm }),
+      loadLog(responseTerm),
+    ]);
     return NextResponse.json({ db, log, added, updated, logAdded, skipped });
   } catch (err) {
     return errorResponse("POST", err);
