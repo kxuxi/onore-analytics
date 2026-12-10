@@ -32,14 +32,33 @@ const DB: WarlordMap = {
     unit: "弓兵",
     updatedAt: 200,
   },
+  // 能力値の取り込みだけで登録され、その期に戦闘していない武将。
+  取込のみ: {
+    name: "取込のみ",
+    faction: "西軍",
+    type: "",
+    branch: "",
+    updatedAt: 400,
+  },
 };
+
+/** DB の武将のうち、その期に戦闘した武将（取込のみ は含めない）の戦闘ログ。 */
+const DB_LOG: BattleRecord[] = [
+  ["旧名", "同一家", "武特", "旧兵種", "騎兵"],
+  ["新名", "同一家", "統特", "新兵種", "歩兵"],
+  ["単独武将", "単独家", "知特", "弓兵", "弓兵"],
+].map(([name, family, type, unit, branch], i) => ({
+  line: `【1戦目】 1600年4月 04/1${i} 10:00 京都 東軍 ${name} ${family} ${type} ${unit} ${branch} なし なし V.S. 北軍 敵${i} 敵家 統特 足軽 歩兵 なし なし ${name}の勝利 12`,
+  term: 152,
+  savedAt: i,
+}));
 
 describe("DbTab", () => {
   it("既存の代表名集約・更新日時順と初期フィルターを維持する", () => {
     const markup = renderToStaticMarkup(
       <DbTab
         db={DB}
-        log={[]}
+        log={DB_LOG}
         colors={{}}
         onSelectWarlord={vi.fn()}
         onSelectFaction={vi.fn()}
@@ -48,6 +67,8 @@ describe("DbTab", () => {
     );
 
     expect(markup).toContain(">2</div>");
+    // その期に一度も戦闘していない武将（能力値の取り込みだけで登録）は一覧に出さない。
+    expect(markup).not.toContain("取込のみ");
     expect(markup).toContain("新名");
     expect(markup).toContain("単独武将");
     expect(markup).not.toContain(">旧名</button>");
