@@ -4,6 +4,7 @@ import {
   bulkUpsertUnitTypes,
   deleteUnitType,
   fetchState,
+  fetchStateVersions,
   fetchUnitTypes,
   importWarlordStats,
   invalidateUnitTypesCache,
@@ -75,9 +76,9 @@ describe("importWarlordStats", () => {
     };
     fetchMock.mockResolvedValueOnce(jsonResponse(apiResponse));
 
-    await expect(importWarlordStats(stats)).resolves.toEqual(apiResponse);
+    await expect(importWarlordStats(stats, 152)).resolves.toEqual(apiResponse);
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(fetchMock).toHaveBeenCalledWith("/api/warlord-stats", {
+    expect(fetchMock).toHaveBeenCalledWith("/api/warlord-stats?term=152", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ stats }),
@@ -89,7 +90,7 @@ describe("importWarlordStats", () => {
       jsonResponse({ error: "管理者権限が必要です" }, 401)
     );
 
-    await expect(importWarlordStats([])).rejects.toThrow(
+    await expect(importWarlordStats([], 152)).rejects.toThrow(
       "管理者権限が必要です"
     );
   });
@@ -114,16 +115,12 @@ describe("fetchState", () => {
     );
   });
 
-  it("全期間では期を付けずに版だけを付ける", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ version: "3-9-2-abc" }))
-      .mockResolvedValueOnce(jsonResponse(state));
+  it("版を渡したときは版を取得せずに本体を取得する", async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(state));
 
-    await fetchState("all");
-    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/state/version", {
-      cache: "no-store",
-    });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/state?v=3-9-2-abc", undefined);
+    await fetchState(151, "5-7-1-def");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledWith("/api/state?term=151&v=5-7-1-def", undefined);
   });
 
   it("版を取得できないときはキャッシュせずに取得する", async () => {
@@ -135,6 +132,21 @@ describe("fetchState", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/state?term=152", {
       cache: "no-store",
     });
+  });
+});
+
+describe("fetchStateVersions", () => {
+  it("全期の版を期番号つきの Map で返す", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ versions: { "152": "3-9-2-abc", "151": "5-7-1-def" } })
+    );
+
+    const versions = await fetchStateVersions();
+    expect(fetchMock).toHaveBeenCalledWith("/api/state/version", { cache: "no-store" });
+    expect([...versions]).toEqual([
+      [151, "5-7-1-def"],
+      [152, "3-9-2-abc"],
+    ]);
   });
 });
 
@@ -158,20 +170,6 @@ describe("registerState", () => {
       body: JSON.stringify({ warlords: [], records: [] }),
     });
   });
-
-  it.each([undefined, "all" as const])(
-    "期を %s にすると従来どおりクエリを付けない",
-    async (term) => {
-      fetchMock.mockResolvedValueOnce(jsonResponse(apiResponse));
-
-      await expect(registerState([], [], term)).resolves.toEqual(apiResponse);
-      expect(fetchMock).toHaveBeenCalledWith("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ warlords: [], records: [] }),
-      });
-    }
-  );
 });
 
 describe("upsertUnitType", () => {

@@ -12,7 +12,7 @@ import { useToasts } from "@/lib/useToasts";
 import { useModalA11y } from "@/lib/useModalA11y";
 import { useTheme } from "@/lib/useTheme";
 import { useAuth } from "@/lib/useAuth";
-import { useDataSync } from "@/lib/useDataSync";
+import { useDataSync, type AllTermsState } from "@/lib/useDataSync";
 import { useAppNavigation } from "@/lib/useAppNavigation";
 import { useSidebarLayout } from "@/lib/useSidebarLayout";
 import { useTermSelection } from "@/lib/useTermSelection";
@@ -244,7 +244,7 @@ export default function HomePage() {
     refreshing,
     reload,
     refresh,
-    loadFullLog,
+    loadAllTerms,
   } = useDataSync(selectedTerm, pushToast);
   const {
     latestTerm,
@@ -254,7 +254,7 @@ export default function HomePage() {
     addManualTerm,
     selectDecade,
   } = useTermSelection(terms, selectedTerm, setSelectedTerm);
-  // 管理者が最後にデータを登録した日時（共有DB全件の updatedAt の最大値）。
+  // 管理者が最後にデータを登録した日時（表示中の期の武将の updatedAt の最大値）。
   const latestUpdatedAt = useMemo(() => {
     let max = 0;
     for (const w of Object.values(db)) {
@@ -380,7 +380,7 @@ export default function HomePage() {
   // 戦闘履歴はサーバー側で選択期に絞り込み済み（selectedTerm の期のみ / all は全期間）。
   const filteredBattleLog = battleLog;
 
-  // db は (name, term) ごとの全件。選択中の期に登録された武将へ絞り、名前キーで引ける形にする。
+  // db は表示中の期の武将（(name, term) キー）。名前キーで引ける形にする。
   // その期の行はその期の所属国を保持しているので、過去の期も当時の国で表示される。
   const filteredDb = useMemo(() => {
     if (selectedTerm === "all") return latestWarlordsByName(db);
@@ -388,22 +388,22 @@ export default function HomePage() {
     return warlordsForTerm(db, selectedTerm);
   }, [db, selectedTerm]);
 
-  // 全期間横断で名前引きするビュー（各名前の最新期のプロフィールを採用）。
+  // 名前引きするビュー。db は表示中の期の武将だけなので、実質その期の名簿になる。
   const latestDbByName = useMemo(() => latestWarlordsByName(db), [db]);
 
   // filteredDb 内の household 正規化マップ（同じ household → 最新の代表名）。
   const householdNormMap = useMemo(() => normalizationMap(filteredDb), [filteredDb]);
 
   // 年代別（在ゲーム年）の勝率ランキング。武将ページの入賞タグは「称号」的な性質のため
-  // 全期間の戦闘で集計する。battleLog は選択期のみなので、武将詳細を開いたときだけ
-  // 全期間 log を取得（loadFullLog がキャッシュ）して集計する。
-  const [fullLog, setFullLog] = useState<BattleRecord[]>([]);
+  // 全期間の戦闘で集計する。表示中のデータは選択期のみなので、武将詳細を開いたときだけ
+  // 全期を期ごとのキャッシュから順に読み集めて（loadAllTerms がキャッシュ）集計する。
+  const [allTerms, setAllTerms] = useState<AllTermsState | null>(null);
   useEffect(() => {
     if (detail?.kind !== "warlord") return;
     let active = true;
-    loadFullLog()
-      .then((log) => {
-        if (active) setFullLog(log);
+    loadAllTerms()
+      .then((state) => {
+        if (active) setAllTerms(state);
       })
       .catch(() => {
         /* 入賞タグは補助情報なので取得失敗は無視 */
@@ -411,16 +411,20 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [detail?.kind, loadFullLog]);
+  }, [detail?.kind, loadAllTerms]);
   const yearRankings = useMemo(
     () =>
-      detail?.kind === "warlord" && fullLog.length > 0
-        ? yearBucketWinRankings(fullLog, db)
+      detail?.kind === "warlord" && allTerms && allTerms.log.length > 0
+        ? yearBucketWinRankings(allTerms.log, allTerms.db)
         : EMPTY_YEAR_RANKINGS,
-    [detail?.kind, fullLog, db]
+    [detail?.kind, allTerms]
   );
-  // 全DBでの代表名解決（入賞タグの引き当てをランキングと同じ正規化で行う）。
-  const fullNormMap = useMemo(() => normalizationMap(db), [db]);
+  // 全期の武将での代表名解決（入賞タグの引き当てをランキングと同じ正規化で行う）。
+  // 全期を読み終えるまでは表示中の期の武将で解決する。
+  const fullNormMap = useMemo(
+    () => normalizationMap(allTerms?.db ?? db),
+    [allTerms, db]
+  );
 
   // 武将詳細ページへの遷移。household がある場合は代表名（最新名）にリダイレクト。
   const selectWarlordNormalized = useCallback(
@@ -758,12 +762,15 @@ export default function HomePage() {
     [pushToast, setDb, setBattleLog, selectedTerm, latestTerm]
   );
 
+  // 能力値取り込みの応答は表示中の期の武将だけを返させる。
+  const statsTerm = typeof selectedTerm === "number" ? selectedTerm : latestTerm;
+
   const handleImportStats = useCallback(
     async (
       stats: Parameters<typeof importWarlordStats>[0],
       skipped = 0
     ): Promise<{ updated: number; created: number }> => {
-      const res = await importWarlordStats(stats);
+      const res = await importWarlordStats(stats, statsTerm);
       setDb(res.db);
       if (skipped > 0) {
         pushToast(
@@ -778,13 +785,13 @@ export default function HomePage() {
       }
       return { updated: res.updated, created: res.created };
     },
-    [pushToast, setDb]
+    [pushToast, setDb, statsTerm]
   );
 
   const handleUpdateMyStats = useCallback(
     async (stats: Parameters<typeof importWarlordStats>[0][number]) => {
       try {
-        const res = await importWarlordStats([stats]);
+        const res = await importWarlordStats([stats], statsTerm);
         setDb(res.db);
         pushToast("success", "ステータスを保存しました");
       } catch (e) {
@@ -792,7 +799,7 @@ export default function HomePage() {
         throw e;
       }
     },
-    [pushToast, setDb]
+    [pushToast, setDb, statsTerm]
   );
 
   const content = useMemo(() => {

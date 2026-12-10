@@ -4,7 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { BattleRecord, WarlordMap } from "./types";
 import type { FactionColorMap } from "./factionColors";
-import { fetchState, fetchTerms, fetchFactionColors } from "./api";
+import {
+  fetchState,
+  fetchStateVersions,
+  fetchTerms,
+  fetchFactionColors,
+  type StateResponse,
+} from "./api";
+
+/** 全期を順に読み集めた武将と戦闘履歴（武将詳細の入賞タグ＝全期間集計用）。 */
+export interface AllTermsState {
+  db: WarlordMap;
+  log: BattleRecord[];
+}
 
 export interface DataSyncState {
   db: WarlordMap;
@@ -23,14 +35,17 @@ export interface DataSyncState {
   refreshing: boolean;
   reload: () => void;
   refresh: () => Promise<void>;
-  /** 全期間の戦闘履歴を取得する（武将詳細の入賞タグ＝全期間集計用）。初回だけ取得しキャッシュする。 */
-  loadFullLog: () => Promise<BattleRecord[]>;
+  /**
+   * 全期の武将と戦闘履歴を、期ごとのキャッシュから1期ずつ順に読み集める
+   * （武将詳細の入賞タグ＝全期間集計用）。初回だけ読み、結果をキャッシュする。
+   */
+  loadAllTerms: () => Promise<AllTermsState>;
 }
 
 /**
  * 共有DBと戦闘履歴の取得・更新を管理するフック。
- * 起動時は「期一覧」と「国カラー」だけを取得し、戦闘履歴は selectedTerm に追従して
- * その期の分だけを取得する（全期間を毎回ロードしない）。武将DBは件数が小さいため常に全件取得する。
+ * 起動時は「期一覧」と「国カラー」だけを取得し、武将と戦闘履歴は selectedTerm に追従して
+ * その期の分だけを取得する（全期間を一度に取得する手段はない）。
  */
 export function useDataSync(
   selectedTerm: number | "all" | null,
@@ -45,8 +60,8 @@ export function useDataSync(
   const [loadError, setLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  // 全期間 log のキャッシュ（登録・更新・削除のたびに無効化する）。
-  const fullLogCache = useRef<BattleRecord[] | null>(null);
+  // 全期を読み集めた結果のキャッシュ（手動更新のたびに無効化する）。
+  const allTermsCache = useRef<Promise<AllTermsState> | null>(null);
 
   // 初回・再試行時: 期一覧と国カラー（いずれも軽量）を取得する。
   useEffect(() => {
@@ -72,9 +87,9 @@ export function useDataSync(
     };
   }, [reloadKey, pushToast]);
 
-  // 選択中の期に追従して 武将DB(全件) + その期の戦闘履歴 を取得する。
+  // 選択中の期に追従して、その期の武将と戦闘履歴を取得する。
   useEffect(() => {
-    if (selectedTerm == null) return;
+    if (typeof selectedTerm !== "number") return;
     let active = true;
     setLogLoading(true);
     fetchState(selectedTerm)
@@ -101,7 +116,7 @@ export function useDataSync(
 
   /** 現在の期の状態を手動で再取得して最新化する（登録・削除後にも使う）。 */
   const refresh = useCallback(async () => {
-    if (selectedTerm == null) return;
+    if (typeof selectedTerm !== "number") return;
     setRefreshing(true);
     try {
       const [state, colors] = await Promise.all([
@@ -111,7 +126,7 @@ export function useDataSync(
       setDb(state.db);
       setBattleLog(state.log);
       setFactionColors(colors);
-      fullLogCache.current = null;
+      allTermsCache.current = null;
       pushToast("success", "最新の状態に更新しました");
     } catch {
       pushToast("error", "更新に失敗しました");
@@ -120,12 +135,35 @@ export function useDataSync(
     }
   }, [selectedTerm, pushToast]);
 
-  /** 全期間の戦闘履歴（武将詳細の入賞タグ用）。初回だけ取得してキャッシュする。 */
-  const loadFullLog = useCallback(async () => {
-    if (fullLogCache.current) return fullLogCache.current;
-    const state = await fetchState("all");
-    fullLogCache.current = state.log;
-    return state.log;
+  /** 全期の武将と戦闘履歴（武将詳細の入賞タグ用）。期ごとのキャッシュから順に読む。 */
+  const loadAllTerms = useCallback(() => {
+    if (!allTermsCache.current) {
+      const pending = (async (): Promise<AllTermsState> => {
+        // 版は戦闘履歴か武将のある期すべてに付くので、その期を新しい順に読む。
+        const versions = await fetchStateVersions();
+        const terms = Array.from(versions.keys()).sort((a, b) => b - a);
+        const states: { term: number; state: StateResponse }[] = [];
+        // 1期ずつ順に読む。各期は版つき URL なので CDN／ブラウザのキャッシュから返る。
+        for (const term of terms) {
+          states.push({ term, state: await fetchState(term, versions.get(term)) });
+        }
+        // 古い期から順に並べる。名寄せ（normalizationMap）は同名の武将を後に出た方で
+        // 上書きするため、新しい期の家名が優先される（並び順で結果が揺れないよう固定する）。
+        const db: WarlordMap = {};
+        const log: BattleRecord[] = [];
+        for (const { state } of states.sort((a, b) => a.term - b.term)) {
+          Object.assign(db, state.db);
+          for (const record of state.log) log.push(record);
+        }
+        return { db, log };
+      })();
+      allTermsCache.current = pending;
+      // 失敗したら次回やり直せるようにキャッシュを捨てる。
+      pending.catch(() => {
+        if (allTermsCache.current === pending) allTermsCache.current = null;
+      });
+    }
+    return allTermsCache.current;
   }, []);
 
   return {
@@ -142,6 +180,6 @@ export function useDataSync(
     refreshing,
     reload,
     refresh,
-    loadFullLog,
+    loadAllTerms,
   };
 }

@@ -27,28 +27,29 @@ export type RegisterResponse = StateResponse & {
   skipped: number;
 };
 
-/** 武将DB + 戦闘履歴を取得。term を数値で渡すとその期の log のみ、
- *  省略または "all" で全期間の log を返す（db は常に全件）。
+/** 指定した期の武将と戦闘履歴を取得する（全期間を一度に取得する手段はない）。
  *
- *  本体は数MBあるため、先に軽量な版（内容が変わると変わる値）を取得して URL に付け、
- *  CDN とブラウザの長期キャッシュから読む。版が取れないときはキャッシュせずに取得する。 */
-export async function fetchState(term?: number | "all"): Promise<StateResponse> {
-  const params = new URLSearchParams();
-  if (typeof term === "number") params.set("term", String(term));
-  const version = await fetchStateVersion(params.toString());
-  if (version) params.set("v", version);
-  const q = params.toString();
+ *  本体は数MBあるため、版（内容が変わると変わる値）を URL に付けて、CDN とブラウザの
+ *  長期キャッシュから読む。version を渡さなければ先に版を取得する。
+ *  版が取れないときはキャッシュせずに取得する。 */
+export async function fetchState(
+  term: number,
+  version?: string
+): Promise<StateResponse> {
+  const v = version ?? (await fetchStateVersion(term));
+  const params = new URLSearchParams({ term: String(term) });
+  if (v) params.set("v", v);
   const res = await fetch(
-    `/api/state${q ? `?${q}` : ""}`,
-    version ? undefined : { cache: "no-store" }
+    `/api/state?${params}`,
+    v ? undefined : { cache: "no-store" }
   );
   if (!res.ok) throw new Error("状態の取得に失敗しました");
   return res.json();
 }
 
-async function fetchStateVersion(query: string): Promise<string | null> {
+async function fetchStateVersion(term: number): Promise<string | null> {
   try {
-    const res = await fetch(`/api/state/version${query ? `?${query}` : ""}`, {
+    const res = await fetch(`/api/state/version?term=${term}`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -58,6 +59,18 @@ async function fetchStateVersion(query: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** 全期の /api/state の版（期番号 → 版）。全期を順に読むときに版の取得を1回で済ませる。 */
+export async function fetchStateVersions(): Promise<Map<number, string>> {
+  const res = await fetch("/api/state/version", { cache: "no-store" });
+  if (!res.ok) throw new Error("版の取得に失敗しました");
+  const body = (await res.json()) as { versions?: Record<string, unknown> };
+  const versions = new Map<number, string>();
+  for (const [term, v] of Object.entries(body.versions ?? {})) {
+    if (typeof v === "string" && v) versions.set(Number(term), v);
+  }
+  return versions;
 }
 
 /** 戦闘履歴に存在する期番号の一覧（新しい順）。期セレクタ用の軽量エンドポイント。 */
@@ -93,9 +106,11 @@ export async function importWarlordStats(
     faction?: string;
     raw?: string;
     iconUrl?: string;
-  }>
+  }>,
+  /** 応答の武将をこの期の分に絞る（表示中の期）。 */
+  responseTerm: number
 ): Promise<ImportStatsResponse> {
-  const res = await fetch("/api/warlord-stats", {
+  const res = await fetch(`/api/warlord-stats?term=${responseTerm}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ stats }),
@@ -112,10 +127,10 @@ export async function importWarlordStats(
 export async function registerState(
   warlords: Warlord[],
   records: BattleRecord[],
-  responseTerm?: number | "all"
+  /** 登録先の期。応答はこの期の武将と戦闘履歴だけになる。 */
+  responseTerm: number
 ): Promise<RegisterResponse> {
-  const q = typeof responseTerm === "number" ? `?term=${responseTerm}` : "";
-  const res = await fetch(`/api/state${q}`, {
+  const res = await fetch(`/api/state?term=${responseTerm}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ warlords, records }),
