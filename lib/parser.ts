@@ -82,10 +82,12 @@ export function extractBattleUrl(line: string): { line: string; url?: string } {
  * マーカーは項目の先頭にあるものだけを対象にし、命名部分に閉じ括弧を含めない。
  * 家名「(*^^*)家」のように項目の途中にある * から、後ろの装備「オリジナル(対人武器)」
  * までを 1 トークンに巻き込んで項目が足りなくなるのを防ぐ。
+ * 命名部分は次の目印（* / オリジナル兵 で始まる項目）を跨がない。名前「*信長」と
+ * オリジナル兵「*天翔 龍騎兵(カノン砲)」が並んでも、後者だけをまとめる。
  */
 function collapseOriginalUnitSpaces(line: string): string {
   return line.replace(
-    /(?<=^|[\s\u3000])(?:\*|オリジナル兵)(?:(?!v\.?s\.?)[^（()）])*?[（(][^（()）]*[）)](?:[ \t\u3000]*[（(][^（()）]*[）)])*/gi,
+    /(?<=^|[\s\u3000])(?:\*|オリジナル兵)(?:(?!v\.?s\.?|[\s\u3000](?:\*|オリジナル兵))[^（()）])*?[（(][^（()）]*[）)](?:[ \t\u3000]*[（(][^（()）]*[）)])*/gi,
     (matched) => matched.replace(/[\s\u3000]+/g, "")
   );
 }
@@ -96,10 +98,38 @@ function collapseOriginalUnitSpaces(line: string): string {
  * 命名に半角空白が含まれていても以降の項目がずれないようにする。
  */
 function tokenizeBattleLine(raw: string): string[] {
-  return collapseOriginalUnitSpaces(raw)
+  // \u307e\u305a\u306f\u305d\u306e\u307e\u307e\u5206\u5272\u3057\u3001\u4e21\u5074\u306e\u9805\u76ee\u304c\u6b63\u3057\u3044\u4f4d\u7f6e\u306b\u53ce\u307e\u308c\u3070\u305d\u308c\u3092\u4f7f\u3046\u3002
+  // \u540d\u524d\u30fb\u5bb6\u540d\u30fb\u56fd\u540d\u304c\u300c*\u300d\u3067\u59cb\u307e\u308b\u6b66\u5c06\uff08\u4f8b: \u300c*\u304f\u307e\u30e2\u30f3\u300d\uff09\u3092\u3001\u5f8c\u308d\u306e\u62ec\u5f27\u3064\u304d\u306e
+  // \u88c5\u5099\u307e\u3067\u30aa\u30ea\u30b8\u30ca\u30eb\u5175\u306e\u547d\u540d\u3068\u8aa4\u8a8d\u3057\u3066\u307e\u3068\u3081\u306a\u3044\u305f\u3081\u3002
+  const plain = splitTokens(raw);
+  if (sidesAligned(plain)) return plain;
+  // \u53ce\u307e\u3089\u306a\u3044\u3068\u304d\u3060\u3051\u3001\u547d\u540d\u306b\u7a7a\u767d\u3092\u542b\u3080\u30aa\u30ea\u30b8\u30ca\u30eb\u5175\u3092 1 \u30c8\u30fc\u30af\u30f3\u3078\u307e\u3068\u3081\u3066\u5206\u5272\u3057\u76f4\u3059\u3002
+  return splitTokens(collapseOriginalUnitSpaces(raw));
+}
+
+function splitTokens(raw: string): string[] {
+  return raw
     .split(/[\s\u3000]+/)
     .map((t) => t.trim())
     .filter((t) => t.length > 0);
+}
+
+/**
+ * V.S. \u306e\u524d\u5f8c 8 \u9805\u76ee\uff08\u3010\u58c1\u6226\u3011\u306e\u5b88\u5099\u5074\u306f 6 \u9805\u76ee\uff09\u306e \u30bf\u30a4\u30d7\u30fb\u5175\u7a2e \u304c\u65e2\u77e5\u306e\u5024\u304b\u3002
+ * \u547d\u540d\u306b\u7a7a\u767d\u3092\u542b\u3080\u30aa\u30ea\u30b8\u30ca\u30eb\u5175\u3092\u305d\u306e\u307e\u307e\u5206\u5272\u3059\u308b\u3068\u9805\u76ee\u304c\u305a\u308c\u3001\u3053\u3053\u304c\u65e2\u77e5\u306e\u5024\u3067\u306a\u304f\u306a\u308b\u3002
+ */
+function sidesAligned(tokens: string[]): boolean {
+  const vsIndex = tokens.findIndex((t) => /^v\.?s\.?$/i.test(t));
+  if (vsIndex < 8) return false;
+  const left = tokens.slice(vsIndex - 8, vsIndex);
+  if (!KNOWN_WARLORD_TYPES.has(left[3]) || !KNOWN_BRANCHES.has(left[5])) return false;
+  if (/^\u3010\u58c1\u6226\u3011/.test(tokens[0] ?? "")) return tokens[vsIndex + 4] === "\u58c1";
+  const right = tokens.slice(vsIndex + 1, vsIndex + 9);
+  return (
+    right.length === 8 &&
+    KNOWN_WARLORD_TYPES.has(right[3]) &&
+    KNOWN_BRANCHES.has(right[5])
+  );
 }
 
 /**

@@ -322,6 +322,30 @@ describe("parseBattleLine の兵種正規化", () => {
     });
   });
 
+  it.each([
+    ["名前", "*くまモン", "くま家", "ゆるキャラ"],
+    ["家名", "くまモン", "*くま家", "ゆるキャラ"],
+    ["国名", "くまモン", "くま家", "*ゆるキャラ"],
+  ])("%sが * で始まっても、後ろの括弧つき装備まで巻き込まない", (_, name, house, faction) => {
+    const line =
+      "【1戦目】 1648年11月 06/12 23:38 長安 己鯖 瀬川いずみ ハヤテ家 統知 戦列歩兵 歩兵 知統の印 オリジナル(対人武器) " +
+      `V.S. ${faction} ${name} ${house} 知特 伊賀忍 万能 金の宝珠 オリジナル(対人武器) 瀬川いずみの勝利 5ターンで終了`;
+    const w = parseBattleLine(line);
+    expect(w).toHaveLength(2);
+    expect(w[1]).toMatchObject({ name, household: house, faction, type: "知特", unit: "伊賀忍", branch: "万能" });
+  });
+
+  it("名前が * で始まる武将と、空白入りオリジナル兵が同じ戦闘にいても解析できる", () => {
+    const line =
+      "【1戦目】 1583年4月 04/10 10:23 京都 織田 *信長 織田家 武特 " +
+      "*天翔 龍騎兵(カノン砲) 騎兵 槍 オリジナル(対人武器) V.S. 武田 勝頼 武田家 統特 " +
+      "足軽 歩兵 馬 旗 勝頼の勝利 12";
+    const w = parseBattleLine(line);
+    expect(w).toHaveLength(2);
+    expect(w[0]).toMatchObject({ name: "*信長", unit: "カノン砲", branch: "騎兵" });
+    expect(w[1]).toMatchObject({ name: "勝頼", unit: "足軽", branch: "歩兵" });
+  });
+
   it("V.S. の前後に空白入りオリジナル兵があっても両側を取り違えない", () => {
     // 出兵側・守備側の両方が命名に空白を含むオリジナル兵でも、
     // V.S. を跨いで巻き込まず、それぞれ 1 トークンにまとまる。
