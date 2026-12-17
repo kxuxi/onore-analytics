@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Analytics } from "@vercel/analytics/next";
 import { SIDEBAR_INIT_SCRIPT } from "@/lib/sidebarLayout";
 import { ErrorReporter } from "@/components/ErrorReporter";
@@ -53,6 +54,10 @@ export const viewport: Viewport = {
  *   キー: onore-tool:theme:v1 / 自動時は 6:00〜18:00 をライト、それ以外をダーク。
  *   system は OS の prefers-color-scheme に従う。
  */
+/** Microsoft Clarity（クリック・スクロールのヒートマップ）。本番だけで読み込む。 */
+const CLARITY_PROJECT_ID = "zubl9p6mrn";
+const CLARITY_SCRIPT = `(function(c,l,a,r,i,t,y){c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);})(window,document,"clarity","script","${CLARITY_PROJECT_ID}");`;
+
 const THEME_INIT_SCRIPT = `(function(){try{var p=localStorage.getItem("onore-tool:theme:v1");var r;if(p==="light"||p==="dark"){r=p}else if(p==="system"){r=(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light"}else{var h=new Date().getHours();r=(h>=6&&h<18)?"light":"dark"}document.documentElement.dataset.theme=r}catch(e){}})();`;
 
 export default function RootLayout({
@@ -70,6 +75,11 @@ export default function RootLayout({
         {children}
         <ErrorReporter />
         <Analytics />
+        {process.env.NODE_ENV === "production" && (
+          <Script id="clarity" strategy="afterInteractive">
+            {CLARITY_SCRIPT}
+          </Script>
+        )}
       </body>
     </html>
   );
