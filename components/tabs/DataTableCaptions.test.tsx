@@ -37,7 +37,7 @@ describe("データ表のcaption", () => {
     const markup = renderToStaticMarkup(
       <DbTab
         db={DB}
-        log={[]}
+        log={SYNERGY_LOG}
         colors={{}}
         onSelectWarlord={vi.fn()}
         onSelectFaction={vi.fn()}

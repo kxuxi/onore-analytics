@@ -4,7 +4,7 @@ import { WarlordIcon } from "@/components/WarlordIcon";
 import { useId, useMemo, useState } from "react";
 import type { BattleRecord, WarlordMap } from "@/lib/types";
 import { copyText } from "@/lib/copyText";
-import { latestUnitByWarlord } from "@/lib/stats";
+import { latestUnitByWarlord, warlordNamesInLog } from "@/lib/stats";
 import { parseWarlordStats, extractRankingIcons } from "@/lib/warlordStats";
 import { displayWarlordType } from "@/lib/warlordType";
 import { factionBadgeStyle, type FactionColorMap } from "@/lib/factionColors";
@@ -85,12 +85,15 @@ export function DbTab({ db, log, colors, onSelectWarlord, onSelectFaction, onImp
 
   // 選択中の期のログから、武将ごとの「その期で最後に使った兵種」を求める。
   const latestUnits = useMemo(() => latestUnitByWarlord(log, db), [log, db]);
+  // その期に一度でも戦闘した武将。能力値の取り込みだけで登録された武将は一覧に出さない。
+  const fought = useMemo(() => warlordNamesInLog(log), [log]);
 
   const all = useMemo(() => {
     // 同じ household を持つ武将をグループ化して、最新の武将だけを表示する。
     const byHousehold = new Map<string, typeof db[string]>();
     const noHousehold: typeof db[string][] = [];
     for (const w of Object.values(db)) {
+      if (!fought.has(w.name)) continue;
       if (!w.household) {
         noHousehold.push(w);
       } else {
@@ -110,7 +113,7 @@ export function DbTab({ db, log, colors, onSelectWarlord, onSelectFaction, onImp
         unit: latest.unit || w.unit,
       };
     });
-  }, [db, latestUnits]);
+  }, [db, latestUnits, fought]);
 
   // 各項目の選択肢（出現する値を昇順で）
   const options = useMemo(() => {
