@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import Script from "next/script";
 import { Analytics } from "@vercel/analytics/next";
 import { SIDEBAR_INIT_SCRIPT } from "@/lib/sidebarLayout";
 import { ErrorReporter } from "@/components/ErrorReporter";
@@ -70,16 +69,14 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: SIDEBAR_INIT_SCRIPT }} />
+        {process.env.NODE_ENV === "production" && (
+          <script dangerouslySetInnerHTML={{ __html: CLARITY_SCRIPT }} />
+        )}
       </head>
       <body>
         {children}
         <ErrorReporter />
         <Analytics />
-        {process.env.NODE_ENV === "production" && (
-          <Script id="clarity" strategy="afterInteractive">
-            {CLARITY_SCRIPT}
-          </Script>
-        )}
       </body>
     </html>
   );
